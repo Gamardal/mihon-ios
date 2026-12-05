@@ -93,8 +93,17 @@ jobs:
         run: |
           TAG="v${{ steps.ver.outputs.version }}"
           gh release create "${TAG}" Mihon-unsigned.ipa altstore-source.json \
+            --latest \
             --title "Mihon iOS ${TAG}" \
-            --notes "Автоматическая сборка ${TAG}. Для автообновления в AltStore/SideStore добавьте источник: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore-source.json"
+            --notes "Автоматическая сборка ${TAG} (Actions #${{ steps.ver.outputs.build }})."
+
+          IPA_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Mihon-unsigned.ipa"
+          {
+            echo "## Mihon iOS ${TAG}"
+            echo "- Прямая ссылка на IPA: ${IPA_URL}"
+            echo "- Установить в TrollStore (открыть на iPhone): apple-magnifier://install?url=${IPA_URL}"
+            echo "- Источник AltStore/SideStore: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore-source.json"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

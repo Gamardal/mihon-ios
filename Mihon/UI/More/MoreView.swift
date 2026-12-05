@@ -104,6 +104,15 @@ struct MoreView: View {
                         }
                     }
 
+                    if let latestTroll = AppUpdater.latestTrollStoreURL {
+                        Link(destination: latestTroll) {
+                            Label("Установить последний билд в TrollStore", systemImage: "arrow.down.app")
+                        }
+                    }
+
+                    Link("Все релизы (GitHub Releases)", destination: AppUpdater.releasesPageURL)
+                    Link("Сборки в GitHub Actions", destination: AppUpdater.actionsPageURL)
+
                     if let altURL = AppUpdater.addToAltStoreURL {
                         Link(destination: altURL) {
                             Label("Добавить источник в AltStore", systemImage: "plus.app")

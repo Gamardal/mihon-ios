@@ -19,6 +19,14 @@ struct AppReleaseInfo: Identifiable {
 final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
     static let altStoreSourceURL = "https://github.com/Gamardal/mihon-ios/releases/latest/download/altstore-source.json"
+    static let latestIpaURL = "https://github.com/Gamardal/mihon-ios/releases/latest/download/Mihon-unsigned.ipa"
+    static let releasesPageURL = URL(string: "https://github.com/Gamardal/mihon-ios/releases")!
+    static let actionsPageURL = URL(string: "https://github.com/Gamardal/mihon-ios/actions/workflows/build-ios.yml")!
+
+    static var latestTrollStoreURL: URL? {
+        guard let encoded = latestIpaURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        return URL(string: "apple-magnifier://install?url=\(encoded)")
+    }
 
     static var addToAltStoreURL: URL? {
         guard let encoded = altStoreSourceURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
