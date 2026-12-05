@@ -6,6 +6,7 @@ struct LibraryView: View {
 
     @State private var searchText = ""
     @State private var onlyUnread = false
+    @State private var showingMangaLibImport = false
 
     private var filteredMangas: [MangaRecord] {
         database.libraryMangas.filter { manga in
@@ -68,9 +69,27 @@ struct LibraryView: View {
                         Toggle("Только с непрочитанными", isOn: $onlyUnread)
                         Divider()
                         Stepper("Колонок: \(appState.libraryColumnsCount)", value: $appState.libraryColumnsCount, in: 2...5)
+                        Divider()
+                        Button {
+                            showingMangaLibImport = true
+                        } label: {
+                            Label("Импорт с MangaLib", systemImage: "square.and.arrow.down")
+                        }
                     } label: {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                     }
+                }
+            }
+            .sheet(isPresented: $showingMangaLibImport) {
+                NavigationStack {
+                    MangaLibImportView()
+                        .toolbar {
+                            ToolbarItem(placement: .navigationBarLeading) {
+                                Button("Закрыть") {
+                                    showingMangaLibImport = false
+                                }
+                            }
+                        }
                 }
             }
         }

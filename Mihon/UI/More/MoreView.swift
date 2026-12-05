@@ -33,6 +33,14 @@ struct MoreView: View {
                     Toggle("Не выключать экран при чтении", isOn: $appState.keepScreenOnInReader)
                 }
 
+                Section("Перенос и бэкап") {
+                    NavigationLink {
+                        MangaLibImportView()
+                    } label: {
+                        Label("Импорт библиотеки с MangaLib", systemImage: "square.and.arrow.down")
+                    }
+                }
+
                 Section("Локальные файлы") {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Путь для локальной манги")

@@ -234,6 +234,39 @@ final class DatabaseStore: ObservableObject {
         save()
     }
 
+    @discardableResult
+    func importToLibrary(_ items: [SManga]) -> Int {
+        var addedCount = 0
+        for sManga in items {
+            let key = sManga.id
+            if let idx = mangas.firstIndex(where: { $0.uniqueKey == key }) {
+                if !mangas[idx].inLibrary {
+                    mangas[idx].inLibrary = true
+                    mangas[idx].dateAdded = Date()
+                    addedCount += 1
+                }
+            } else {
+                var record = MangaRecord(
+                    sourceId: sManga.sourceId,
+                    url: sManga.url,
+                    title: sManga.title,
+                    author: sManga.author,
+                    artist: sManga.artist,
+                    mangaDescription: sManga.description,
+                    genres: sManga.genres,
+                    status: sManga.status,
+                    thumbnailUrl: sManga.thumbnailUrl,
+                    inLibrary: true
+                )
+                record.dateAdded = Date()
+                mangas.append(record)
+                addedCount += 1
+            }
+        }
+        save()
+        return addedCount
+    }
+
     func setPreferredReadingMode(uniqueKey: String, mode: ReadingMode) {
         guard let idx = mangas.firstIndex(where: { $0.uniqueKey == uniqueKey }) else { return }
         mangas[idx].preferredReadingModeRaw = mode.rawValue

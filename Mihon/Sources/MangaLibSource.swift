@@ -161,7 +161,60 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         return "https://img2.imglib.info"
     }
 
-    private func get(urlString: String) async throws -> Data {
+    // MARK: - Bookmarks Import
+
+    func fetchUserBookmarks(userIdInput: String, status: Int = 0, bearerToken: String? = nil) async throws -> [SManga] {
+        let trimmed = userIdInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let userId = Self.extractUserId(from: trimmed) else {
+            throw SourceError.decodingError("Не удалось распознать ID пользователя MangaLib. Введите числовой ID или ссылку вида https://mangalib.me/ru/user/123456.")
+        }
+
+        var result: [SManga] = []
+        var page = 1
+
+        while true {
+            let urlString = "\(apiBase)/bookmarks?user_id=\(userId)&site_id[]=1&status=\(status)&page=\(page)"
+            let data = try await get(urlString: urlString, bearerToken: bearerToken)
+            let response = try JSONDecoder().decode(MLBookmarksResponse.self, from: data)
+
+            let mapped = response.data.compactMap { item -> SManga? in
+                guard let m = item.media else { return nil }
+                return SManga(
+                    sourceId: id,
+                    url: m.slugUrl,
+                    title: m.rusName ?? m.engName ?? m.name ?? m.slugUrl,
+                    author: nil,
+                    artist: nil,
+                    description: nil,
+                    genres: [],
+                    status: .unknown,
+                    thumbnailUrl: m.cover?.defaultUrl ?? m.cover?.thumbnail
+                )
+            }
+            result.append(contentsOf: mapped)
+
+            if response.links?.next == nil || response.data.isEmpty {
+                break
+            }
+            page += 1
+        }
+
+        return result
+    }
+
+    private static func extractUserId(from input: String) -> String? {
+        if input.allSatisfy({ $0.isNumber }), !input.isEmpty {
+            return input
+        }
+        let pattern = #"user/(\d+)"#
+        if let range = input.range(of: pattern, options: .regularExpression) {
+            let match = String(input[range])
+            return match.replacingOccurrences(of: "user/", with: "")
+        }
+        return nil
+    }
+
+    private func get(urlString: String, bearerToken: String? = nil) async throws -> Data {
         guard let url = URL(string: urlString) else { throw SourceError.invalidURL }
         var request = URLRequest(url: url)
         request.setValue("1", forHTTPHeaderField: "Site-Id")
@@ -169,6 +222,10 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         request.setValue("\(siteBase)/", forHTTPHeaderField: "Referer")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        if let token = bearerToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            let cleanToken = token.hasPrefix("Bearer ") ? token : "Bearer \(token)"
+            request.setValue(cleanToken, forHTTPHeaderField: "Authorization")
+        }
 
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -296,4 +353,13 @@ private struct MLImageServer: Decodable {
         case url
         case siteIds = "site_ids"
     }
+}
+
+private struct MLBookmarksResponse: Decodable {
+    let data: [MLBookmarkItem]
+    let links: MLLinks?
+}
+
+private struct MLBookmarkItem: Decodable {
+    let media: MLCatalogItem?
 }
