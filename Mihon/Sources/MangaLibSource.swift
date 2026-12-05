@@ -43,7 +43,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
 
         let data = try await get(urlString: "\(apiBase)/manga/\(slug)?\(fields)")
         let response = try decode(MLDetailResponse.self, from: data)
-        let d = response.data
+        guard let d = response.data else { return manga }
 
         let genres = ((d.genres ?? []) + (d.tags ?? [])).compactMap { $0.name }
         let author = d.authors?.compactMap(\.name).first
@@ -75,7 +75,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         let data = try await get(urlString: "\(apiBase)/manga/\(slug)/chapters")
         let response = try decode(MLChaptersResponse.self, from: data)
 
-        return response.data.reversed().map { ch in
+        return (response.data ?? []).reversed().map { ch in
             let vol = ch.volume?.value ?? ""
             let num = ch.number?.value ?? "0"
             let chNum = Double(num) ?? 0
@@ -112,7 +112,8 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15"
         ]
 
-        return response.data.pages.enumerated().compactMap { index, page in
+        let pages = response.data?.pages ?? []
+        return pages.enumerated().compactMap { index, page in
             guard let rawUrl = page.url, !rawUrl.isEmpty else { return nil }
             let fullUrl: String
             if rawUrl.hasPrefix("http") {
@@ -250,7 +251,24 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch let decodingError as DecodingError {
-            throw SourceError.decodingError("Ошибка формата MangaLib (\(decodingError.localizedDescription))")
+            let detail: String
+            switch decodingError {
+            case .keyNotFound(let key, let ctx):
+                let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+                detail = "нет ключа '\(key.stringValue)' по пути '\(path)'"
+            case .typeMismatch(let t, let ctx):
+                let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+                detail = "неверный тип \(t) по пути '\(path)'"
+            case .valueNotFound(let t, let ctx):
+                let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+                detail = "пустое значение \(t) по пути '\(path)'"
+            case .dataCorrupted(let ctx):
+                let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+                detail = "повреждённый JSON по пути '\(path)'"
+            @unknown default:
+                detail = decodingError.localizedDescription
+            }
+            throw SourceError.decodingError("Ошибка формата MangaLib: \(detail)")
         } catch {
             throw SourceError.decodingError(error.localizedDescription)
         }
@@ -319,7 +337,7 @@ private struct MLCover: Decodable {
 }
 
 private struct MLDetailResponse: Decodable {
-    let data: MLDetailData
+    let data: MLDetailData?
 }
 
 private struct MLDetailData: Decodable {
@@ -351,7 +369,7 @@ private struct MLStatus: Decodable {
 }
 
 private struct MLChaptersResponse: Decodable {
-    let data: [MLChapterItem]
+    let data: [MLChapterItem]?
 }
 
 private struct MLChapterItem: Decodable {
@@ -372,11 +390,11 @@ private struct MLChapterBranch: Decodable {
 }
 
 private struct MLChapterPagesResponse: Decodable {
-    let data: MLChapterPagesData
+    let data: MLChapterPagesData?
 }
 
 private struct MLChapterPagesData: Decodable {
-    let pages: [MLPage]
+    let pages: [MLPage]?
 }
 
 private struct MLPage: Decodable {
