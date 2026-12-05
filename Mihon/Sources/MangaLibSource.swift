@@ -63,7 +63,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             title: nonEmpty(d.rusName) ?? nonEmpty(d.engName) ?? nonEmpty(d.name) ?? manga.title,
             author: author,
             artist: artist,
-            description: d.summary,
+            description: d.summary?.text,
             genres: genres,
             status: status,
             thumbnailUrl: d.cover?.defaultUrl ?? d.cover?.thumbnail ?? manga.thumbnailUrl
@@ -340,11 +340,66 @@ private struct MLDetailResponse: Decodable {
     let data: MLDetailData?
 }
 
+private struct FlexibleSummary: Decodable {
+    let text: String?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let str = try? container.decode(String.self) {
+            text = str
+        } else if let node = try? container.decode(AnyJSONValue.self) {
+            let extracted = node.extractPlainText().trimmingCharacters(in: .whitespacesAndNewlines)
+            text = extracted.isEmpty ? nil : extracted
+        } else {
+            text = nil
+        }
+    }
+}
+
+private enum AnyJSONValue: Decodable {
+    case string(String)
+    case array([AnyJSONValue])
+    case object([String: AnyJSONValue])
+    case other
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let str = try? container.decode(String.self) {
+            self = .string(str)
+        } else if let arr = try? container.decode([AnyJSONValue].self) {
+            self = .array(arr)
+        } else if let obj = try? container.decode([String: AnyJSONValue].self) {
+            self = .object(obj)
+        } else {
+            self = .other
+        }
+    }
+
+    func extractPlainText() -> String {
+        switch self {
+        case .string(let s):
+            return s
+        case .array(let arr):
+            return arr.map { $0.extractPlainText() }.filter { !$0.isEmpty }.joined(separator: "\n")
+        case .object(let dict):
+            if case .string(let t)? = dict["text"] {
+                return t
+            }
+            if let content = dict["content"] {
+                return content.extractPlainText()
+            }
+            return ""
+        case .other:
+            return ""
+        }
+    }
+}
+
 private struct MLDetailData: Decodable {
     let name: String?
     let rusName: String?
     let engName: String?
-    let summary: String?
+    let summary: FlexibleSummary?
     let cover: MLCover?
     let genres: [MLNamedEntity]?
     let tags: [MLNamedEntity]?
