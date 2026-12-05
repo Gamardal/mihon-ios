@@ -10,6 +10,7 @@ final class SourceManager: ObservableObject {
         MangaLibSource(),
         ReMangaSource(),
         SenkuroSource(),
+        MangaBuffSource(),
         MangaDexSource(),
         LocalMangaSource()
     ]

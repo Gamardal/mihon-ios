@@ -60,7 +60,8 @@ final class MangaDexSource: MangaSource {
                 URLQueryItem(name: "order[chapter]", value: "desc"),
                 URLQueryItem(name: "contentRating[]", value: "safe"),
                 URLQueryItem(name: "contentRating[]", value: "suggestive"),
-                URLQueryItem(name: "contentRating[]", value: "erotica")
+                URLQueryItem(name: "contentRating[]", value: "erotica"),
+                URLQueryItem(name: "contentRating[]", value: "pornographic")
             ]
             guard let url = components.url else { throw SourceError.invalidURL }
 
@@ -130,6 +131,8 @@ final class MangaDexSource: MangaSource {
             URLQueryItem(name: "includes[]", value: "artist"),
             URLQueryItem(name: "contentRating[]", value: "safe"),
             URLQueryItem(name: "contentRating[]", value: "suggestive"),
+            URLQueryItem(name: "contentRating[]", value: "erotica"),
+            URLQueryItem(name: "contentRating[]", value: "pornographic"),
             URLQueryItem(name: "order[\(orderBy)]", value: "desc")
         ]
         if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
