@@ -39,36 +39,45 @@ struct MangaDetailView: View {
                 Section("Главы (\(chapters.count))") {
                     ForEach(chapters) { chapter in
                         HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(chapter.name)
-                                    .font(.subheadline.weight(chapter.isRead ? .regular : .semibold))
-                                    .foregroundStyle(chapter.isRead ? .secondary : .primary)
-                                    .lineLimit(2)
-
-                                HStack(spacing: 8) {
-                                    if let date = chapter.dateUpload {
-                                        Text(date.formatted(date: .abbreviated, time: .omitted))
-                                    }
-                                    if let scanlator = chapter.scanlator, !scanlator.isEmpty {
-                                        Text("• \(scanlator)")
-                                    }
-                                    if chapter.lastPageRead > 0 && !chapter.isRead {
-                                        Text("• Стр. \(chapter.lastPageRead + 1)")
-                                            .foregroundStyle(Color.accentColor)
-                                    }
-                                }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
+                            Button {
                                 activeChapterToRead = chapter
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(chapter.name)
+                                        .font(.subheadline.weight(chapter.isRead ? .regular : .semibold))
+                                        .foregroundStyle(chapter.isRead ? .secondary : .primary)
+                                        .lineLimit(2)
+
+                                    HStack(spacing: 8) {
+                                        if let date = chapter.dateUpload {
+                                            Text(date.formatted(date: .abbreviated, time: .omitted))
+                                        }
+                                        if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                                            Text("• \(scanlator)")
+                                        }
+                                        if chapter.lastPageRead > 0 && !chapter.isRead {
+                                            Text("• Стр. \(chapter.lastPageRead + 1)")
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            .buttonStyle(.borderless)
 
                             if downloadManager.activeDownloads.contains(chapter.uniqueKey) {
-                                ProgressView()
-                                    .controlSize(.small)
+                                let progress = downloadManager.progressByChapter[chapter.uniqueKey] ?? 0
+                                HStack(spacing: 4) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    if progress > 0 {
+                                        Text("\(Int(progress * 100))%")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
                             } else if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey) {
                                 Image(systemName: "checkmark.icloud.fill")
                                     .foregroundStyle(.green)
@@ -83,7 +92,7 @@ struct MangaDetailView: View {
                                         .foregroundStyle(Color.accentColor)
                                         .padding(6)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.borderless)
                             }
 
                             if chapter.isRead {
@@ -189,6 +198,16 @@ struct MangaDetailView: View {
                     initialChapter: chapter
                 )
             }
+        }
+        .alert("Ошибка загрузки", isPresented: Binding(
+            get: { downloadManager.lastError != nil },
+            set: { if !$0 { downloadManager.lastError = nil } }
+        )) {
+            Button("ОК", role: .cancel) {
+                downloadManager.lastError = nil
+            }
+        } message: {
+            Text(downloadManager.lastError ?? "")
         }
         .task {
             let record = database.getOrCreateManga(from: sManga)

@@ -11,6 +11,8 @@ final class DownloadManager: ObservableObject {
     @Published var lastError: String?
 
     private let fileManager = FileManager.default
+    private let session: URLSession
+    private let sslDelegate = DownloadSSLDelegate()
 
     private var downloadsRootURL: URL {
         let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -22,6 +24,9 @@ final class DownloadManager: ObservableObject {
     }
 
     private init() {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        self.session = URLSession(configuration: config, delegate: sslDelegate, delegateQueue: nil)
         scanDownloadedChapters()
     }
 
@@ -60,8 +65,9 @@ final class DownloadManager: ObservableObject {
 
     func downloadChapter(manga: MangaRecord, chapter: ChapterRecord) async {
         let key = chapter.uniqueKey
-        guard !activeDownloads.contains(key),
-              let source = SourceManager.shared.source(for: manga.sourceId) else {
+        guard !activeDownloads.contains(key) else { return }
+        guard let source = SourceManager.shared.source(for: manga.sourceId) else {
+            lastError = "Источник «\(manga.sourceId)» не найден."
             return
         }
 
@@ -96,28 +102,49 @@ final class DownloadManager: ObservableObject {
             let markerFile = dir.appendingPathComponent(".chapter_key")
             try? key.data(using: .utf8)?.write(to: markerFile)
 
-            for (index, page) in pages.enumerated() {
-                guard let url = URL(string: page.imageUrl) else { continue }
-                var request = URLRequest(url: url, timeoutInterval: 30)
-                page.headers.forEach { k, v in request.setValue(v, forHTTPHeaderField: k) }
+            let total = pages.count
+            var completedCount = 0
 
-                let data: Data
-                if url.isFileURL {
-                    data = try Data(contentsOf: url)
-                } else {
-                    let (fetchedData, response) = try await URLSession.shared.data(for: request)
-                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        throw SourceError.decodingError("HTTP \(http.statusCode) при загрузке стр. \(index + 1)")
+            // Скачиваем параллельно батчами по 4 страницы для высокой скорости
+            let batchSize = 4
+            var offset = 0
+            while offset < total {
+                let end = min(offset + batchSize, total)
+                let slice = Array(pages[offset..<end])
+
+                try await withThrowingTaskGroup(of: (Int, Data, String).self) { group in
+                    for page in slice {
+                        group.addTask {
+                            guard let url = URL(string: page.imageUrl) else {
+                                throw SourceError.invalidURL
+                            }
+                            let data: Data
+                            if url.isFileURL {
+                                data = try Data(contentsOf: url)
+                            } else {
+                                var request = URLRequest(url: url, timeoutInterval: 30)
+                                page.headers.forEach { k, v in request.setValue(v, forHTTPHeaderField: k) }
+                                let (fetched, response) = try await self.session.data(for: request)
+                                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                                    throw SourceError.decodingError("HTTP \(http.statusCode) на стр. \(page.index + 1)")
+                                }
+                                data = fetched
+                            }
+                            let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
+                            return (page.index, data, ext)
+                        }
                     }
-                    data = fetchedData
+
+                    for try await (index, data, ext) in group {
+                        let fileName = String(format: "%04d.%@", index, ext)
+                        let destURL = dir.appendingPathComponent(fileName)
+                        try data.write(to: destURL, options: .atomic)
+                        completedCount += 1
+                        progressByChapter[key] = Double(completedCount) / Double(total)
+                    }
                 }
 
-                let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
-                let fileName = String(format: "%04d.%@", index, ext)
-                let destURL = dir.appendingPathComponent(fileName)
-                try data.write(to: destURL, options: .atomic)
-
-                progressByChapter[key] = Double(index + 1) / Double(pages.count)
+                offset = end
             }
 
             downloadedChapterKeys.insert(key)
@@ -188,5 +215,21 @@ final class DownloadManager: ObservableObject {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+private final class DownloadSSLDelegate: NSObject, URLSessionDelegate {
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust,
+           (challenge.protectionSpace.host.contains("remanga.org") || challenge.protectionSpace.host.contains("reimg")) {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
     }
 }
