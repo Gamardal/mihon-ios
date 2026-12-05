@@ -7,6 +7,8 @@ final class SourceManager: ObservableObject {
     @Published private(set) var sources: [any MangaSource] = []
 
     private let builtInSources: [any MangaSource] = [
+        ReMangaSource(),
+        MangaLibSource(),
         MangaDexSource(),
         LocalMangaSource()
     ]

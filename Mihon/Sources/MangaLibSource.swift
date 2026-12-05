@@ -1,0 +1,297 @@
+import Foundation
+
+final class MangaLibSource: MangaSource, @unchecked Sendable {
+    let id = "mangalib"
+    let name = "MangaLib"
+    let lang = "ru"
+    let isJSPlugin = false
+
+    private let apiBase = "https://api.cdnlibs.org/api"
+    private let siteBase = "https://mangalib.me"
+    private let session: URLSession
+    private var cachedImageServer: String?
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    func fetchPopularManga(page: Int) async throws -> MangaPage {
+        try await fetchCatalog(urlString: "\(apiBase)/manga?site_id[]=1&sort_by=rate&page=\(page)")
+    }
+
+    func fetchLatestUpdates(page: Int) async throws -> MangaPage {
+        try await fetchCatalog(urlString: "\(apiBase)/manga?site_id[]=1&sort_by=last_chapter_at&page=\(page)")
+    }
+
+    func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            throw SourceError.invalidURL
+        }
+        return try await fetchCatalog(urlString: "\(apiBase)/manga?site_id[]=1&q=\(encoded)&page=\(page)")
+    }
+
+    func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
+        let fields = [
+            "summary",
+            "genres",
+            "tags",
+            "authors",
+            "artists",
+            "manga_status_id"
+        ].map { "fields[]=\($0)" }.joined(separator: "&")
+
+        let data = try await get(urlString: "\(apiBase)/manga/\(manga.url)?\(fields)")
+        let response = try JSONDecoder().decode(MLDetailResponse.self, from: data)
+        let d = response.data
+
+        let genres = ((d.genres ?? []) + (d.tags ?? [])).map { $0.name }
+        let author = d.authors?.first?.name
+        let artist = d.artists?.first?.name
+        let status: MangaStatus
+        switch d.status?.id {
+        case 1: status = .ongoing
+        case 2: status = .completed
+        case 3: status = .onHiatus
+        case 4: status = .cancelled
+        default: status = .unknown
+        }
+
+        return SManga(
+            sourceId: id,
+            url: manga.url,
+            title: d.rusName ?? d.engName ?? d.name ?? manga.title,
+            author: author,
+            artist: artist,
+            description: d.summary,
+            genres: genres,
+            status: status,
+            thumbnailUrl: d.cover?.defaultUrl ?? d.cover?.thumbnail ?? manga.thumbnailUrl
+        )
+    }
+
+    func fetchChapterList(_ manga: SManga) async throws -> [SChapter] {
+        let data = try await get(urlString: "\(apiBase)/manga/\(manga.url)/chapters")
+        let response = try JSONDecoder().decode(MLChaptersResponse.self, from: data)
+
+        return response.data.reversed().map { ch in
+            let chNum = Double(ch.number) ?? 0
+            let volPart = ch.volume.isEmpty ? "" : "Том \(ch.volume) "
+            let namePart = (ch.name?.isEmpty == false) ? " — \(ch.name!)" : ""
+            let team = ch.branches?.first?.teams?.first?.name
+            let date = ch.branches?.first?.createdAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+
+            return SChapter(
+                url: "\(manga.url)|\(ch.volume)|\(ch.number)",
+                name: "\(volPart)Глава \(ch.number)\(namePart)",
+                chapterNumber: chNum,
+                dateUpload: date,
+                scanlator: team
+            )
+        }
+    }
+
+    func fetchPageList(_ chapter: SChapter) async throws -> [PageItem] {
+        let parts = chapter.url.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3 else {
+            throw SourceError.decodingError("Некорректный идентификатор главы MangaLib.")
+        }
+        let slug = parts[0]
+        let volume = parts[1].addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parts[1]
+        let number = parts[2].addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parts[2]
+
+        let imageHost = try await resolveImageServer()
+        let data = try await get(urlString: "\(apiBase)/manga/\(slug)/chapter?number=\(number)&volume=\(volume)")
+        let response = try JSONDecoder().decode(MLChapterPagesResponse.self, from: data)
+
+        let headers = [
+            "Referer": "\(siteBase)/",
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15"
+        ]
+
+        return response.data.pages.enumerated().map { index, page in
+            let fullUrl: String
+            if page.url.hasPrefix("http") {
+                fullUrl = page.url
+            } else if page.url.hasPrefix("/") {
+                fullUrl = "\(imageHost)\(page.url)"
+            } else {
+                fullUrl = "\(imageHost)/\(page.url)"
+            }
+            return PageItem(index: index, imageUrl: fullUrl, headers: headers)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func fetchCatalog(urlString: String) async throws -> MangaPage {
+        let data = try await get(urlString: urlString)
+        let response = try JSONDecoder().decode(MLCatalogResponse.self, from: data)
+
+        let mangas = response.data.map { item -> SManga in
+            SManga(
+                sourceId: id,
+                url: item.slugUrl,
+                title: item.rusName ?? item.engName ?? item.name ?? item.slugUrl,
+                author: nil,
+                artist: nil,
+                description: nil,
+                genres: [],
+                status: .unknown,
+                thumbnailUrl: item.cover?.defaultUrl ?? item.cover?.thumbnail
+            )
+        }
+
+        let hasNext = response.links?.next != nil
+        return MangaPage(mangas: mangas, hasNextPage: hasNext)
+    }
+
+    private func resolveImageServer() async throws -> String {
+        if let cachedImageServer { return cachedImageServer }
+
+        if let data = try? await get(urlString: "\(apiBase)/constants?fields[]=imageServers"),
+           let parsed = try? JSONDecoder().decode(MLConstantsResponse.self, from: data),
+           let server = parsed.data.imageServers?.first(where: { $0.siteIds?.contains(1) == true })?.url {
+            let trimmed = server.hasSuffix("/") ? String(server.dropLast()) : server
+            cachedImageServer = trimmed
+            return trimmed
+        }
+
+        return "https://img3.mixlib.me"
+    }
+
+    private func get(urlString: String) async throws -> Data {
+        guard let url = URL(string: urlString) else { throw SourceError.invalidURL }
+        var request = URLRequest(url: url)
+        request.setValue("1", forHTTPHeaderField: "Site-Id")
+        request.setValue(siteBase, forHTTPHeaderField: "Origin")
+        request.setValue("\(siteBase)/", forHTTPHeaderField: "Referer")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw SourceError.decodingError("HTTP \(http.statusCode) от MangaLib")
+        }
+        return data
+    }
+}
+
+// MARK: - MangaLib DTOs
+
+private struct MLCatalogResponse: Decodable {
+    let data: [MLCatalogItem]
+    let links: MLLinks?
+}
+
+private struct MLLinks: Decodable {
+    let next: String?
+}
+
+private struct MLCatalogItem: Decodable {
+    let slugUrl: String
+    let name: String?
+    let rusName: String?
+    let engName: String?
+    let cover: MLCover?
+
+    enum CodingKeys: String, CodingKey {
+        case slugUrl = "slug_url"
+        case name
+        case rusName = "rus_name"
+        case engName = "eng_name"
+        case cover
+    }
+}
+
+private struct MLCover: Decodable {
+    let defaultUrl: String?
+    let thumbnail: String?
+
+    enum CodingKeys: String, CodingKey {
+        case defaultUrl = "default"
+        case thumbnail
+    }
+}
+
+private struct MLDetailResponse: Decodable {
+    let data: MLDetailData
+}
+
+private struct MLDetailData: Decodable {
+    let name: String?
+    let rusName: String?
+    let engName: String?
+    let summary: String?
+    let cover: MLCover?
+    let genres: [MLNamedEntity]?
+    let tags: [MLNamedEntity]?
+    let authors: [MLNamedEntity]?
+    let artists: [MLNamedEntity]?
+    let status: MLStatus?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case rusName = "rus_name"
+        case engName = "eng_name"
+        case summary, cover, genres, tags, authors, artists, status
+    }
+}
+
+private struct MLNamedEntity: Decodable {
+    let name: String
+}
+
+private struct MLStatus: Decodable {
+    let id: Int?
+}
+
+private struct MLChaptersResponse: Decodable {
+    let data: [MLChapterItem]
+}
+
+private struct MLChapterItem: Decodable {
+    let volume: String
+    let number: String
+    let name: String?
+    let branches: [MLChapterBranch]?
+}
+
+private struct MLChapterBranch: Decodable {
+    let createdAt: String?
+    let teams: [MLNamedEntity]?
+
+    enum CodingKeys: String, CodingKey {
+        case createdAt = "created_at"
+        case teams
+    }
+}
+
+private struct MLChapterPagesResponse: Decodable {
+    let data: MLChapterPagesData
+}
+
+private struct MLChapterPagesData: Decodable {
+    let pages: [MLPage]
+}
+
+private struct MLPage: Decodable {
+    let url: String
+}
+
+private struct MLConstantsResponse: Decodable {
+    let data: MLConstantsData
+}
+
+private struct MLConstantsData: Decodable {
+    let imageServers: [MLImageServer]?
+}
+
+private struct MLImageServer: Decodable {
+    let url: String
+    let siteIds: [Int]?
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case siteIds = "site_ids"
+    }
+}

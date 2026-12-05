@@ -134,6 +134,8 @@ final class MangaDexSource: MangaSource {
         ]
         if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             items.append(URLQueryItem(name: "title", value: query))
+        } else {
+            items.append(URLQueryItem(name: "availableTranslatedLanguage[]", value: "ru"))
         }
         components.queryItems = items
 
