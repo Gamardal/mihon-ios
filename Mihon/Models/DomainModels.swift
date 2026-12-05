@@ -98,6 +98,13 @@ struct PageItem: Identifiable, Hashable, Codable, Sendable {
     let index: Int
     let imageUrl: String
     var headers: [String: String] = [:]
+    var width: Int? = nil
+    var height: Int? = nil
+
+    var aspectRatio: CGFloat? {
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        return CGFloat(width) / CGFloat(height)
+    }
 }
 
 struct MangaPage: Sendable {

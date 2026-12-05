@@ -125,7 +125,13 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
                 }
                 fullUrl = "\(imageHost)/\(cleanPath)"
             }
-            return PageItem(index: index, imageUrl: fullUrl, headers: headers)
+            return PageItem(
+                index: index,
+                imageUrl: fullUrl,
+                headers: headers,
+                width: page.width,
+                height: page.height
+            )
         }
     }
 
@@ -135,13 +141,13 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         userIdInput: String,
         status: Int = 0,
         bearerToken: String? = nil
-    ) async throws -> [(manga: SManga, category: LibraryCategory)] {
+    ) async throws -> [(manga: SManga, category: LibraryCategory, progressChapter: Double?)] {
         let trimmed = userIdInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let userId = Self.extractUserId(from: trimmed) else {
             throw SourceError.decodingError("Не удалось распознать ID пользователя MangaLib. Введите числовой ID или ссылку вида https://mangalib.me/ru/user/123456.")
         }
 
-        var result: [(manga: SManga, category: LibraryCategory)] = []
+        var result: [(manga: SManga, category: LibraryCategory, progressChapter: Double?)] = []
         var page = 1
 
         while true {
@@ -149,7 +155,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             let data = try await get(urlString: urlString, bearerToken: bearerToken)
             let response = try decode(MLBookmarksResponse.self, from: data)
 
-            let mapped = response.data.compactMap { item -> (manga: SManga, category: LibraryCategory)? in
+            let mapped = response.data.compactMap { item -> (manga: SManga, category: LibraryCategory, progressChapter: Double?)? in
                 guard let m = item.media, let slug = m.slugUrl, !slug.isEmpty else { return nil }
                 let sManga = SManga(
                     sourceId: id,
@@ -163,7 +169,8 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
                     thumbnailUrl: m.cover?.defaultUrl ?? m.cover?.thumbnail
                 )
                 let category = LibraryCategory.fromMangaLibStatus(item.status)
-                return (manga: sManga, category: category)
+                let prog = item.progress.flatMap { Double($0.value) }
+                return (manga: sManga, category: category, progressChapter: prog)
             }
             result.append(contentsOf: mapped)
 
@@ -454,6 +461,8 @@ private struct MLChapterPagesData: Decodable {
 
 private struct MLPage: Decodable {
     let url: String?
+    let width: Int?
+    let height: Int?
 }
 
 private struct MLConstantsResponse: Decodable {
@@ -481,5 +490,6 @@ private struct MLBookmarksResponse: Decodable {
 
 private struct MLBookmarkItem: Decodable {
     let status: Int?
+    let progress: FlexibleString?
     let media: MLCatalogItem?
 }

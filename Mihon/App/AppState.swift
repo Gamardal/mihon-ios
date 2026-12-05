@@ -23,6 +23,8 @@ final class AppState: ObservableObject {
     @AppStorage("libraryColumnsCount") var libraryColumnsCount: Int = 3
     @AppStorage("showUnreadBadge") var showUnreadBadge: Bool = true
     @AppStorage("keepScreenOnInReader") var keepScreenOnInReader: Bool = true
+    @AppStorage("notificationsEnabled") var notificationsEnabled: Bool = false
+    @AppStorage("lastAutoRefreshTimestamp") var lastAutoRefreshTimestamp: Double = 0
 
     @Published var selectedTab: AppTab = .library
 

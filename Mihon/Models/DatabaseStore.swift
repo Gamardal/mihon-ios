@@ -18,6 +18,7 @@ struct MangaRecord: Identifiable, Codable, Hashable {
     var lastUpdated: Date
     var preferredReadingModeRaw: String?
     var libraryCategoryRaw: String?
+    var importedChapterProgress: Double?
 
     var libraryCategory: LibraryCategory {
         get { libraryCategoryRaw.flatMap(LibraryCategory.init) ?? .reading }
@@ -247,13 +248,16 @@ final class DatabaseStore: ObservableObject {
     }
 
     @discardableResult
-    func importToLibrary(_ items: [(manga: SManga, category: LibraryCategory)]) -> Int {
+    func importToLibrary(_ items: [(manga: SManga, category: LibraryCategory, progressChapter: Double?)]) -> Int {
         var addedCount = 0
         for entry in items {
             let sManga = entry.manga
             let key = sManga.id
             if let idx = mangas.firstIndex(where: { $0.uniqueKey == key }) {
                 mangas[idx].libraryCategory = entry.category
+                if let prog = entry.progressChapter, prog > 0 {
+                    mangas[idx].importedChapterProgress = prog
+                }
                 if !mangas[idx].inLibrary {
                     mangas[idx].inLibrary = true
                     mangas[idx].dateAdded = Date()
@@ -273,6 +277,9 @@ final class DatabaseStore: ObservableObject {
                     inLibrary: true
                 )
                 record.libraryCategory = entry.category
+                if let prog = entry.progressChapter, prog > 0 {
+                    record.importedChapterProgress = prog
+                }
                 record.dateAdded = Date()
                 mangas.append(record)
                 addedCount += 1
@@ -288,11 +295,15 @@ final class DatabaseStore: ObservableObject {
         save()
     }
 
-    func upsertChapters(mangaUniqueKey: String, fetched: [SChapter]) {
+    @discardableResult
+    func upsertChapters(mangaUniqueKey: String, fetched: [SChapter]) -> [SChapter] {
         var existingByUrl: [String: Int] = [:]
         for (idx, ch) in chapters.enumerated() where ch.mangaUniqueKey == mangaUniqueKey {
             existingByUrl[ch.url] = idx
         }
+
+        let importedProgress = manga(for: mangaUniqueKey)?.importedChapterProgress
+        var newlyAdded: [SChapter] = []
 
         for (order, ch) in fetched.enumerated() {
             if let existingIdx = existingByUrl[ch.url] {
@@ -302,7 +313,7 @@ final class DatabaseStore: ObservableObject {
                 chapters[existingIdx].scanlator = ch.scanlator
                 chapters[existingIdx].sourceOrder = order
             } else {
-                let record = ChapterRecord(
+                var record = ChapterRecord(
                     mangaKey: mangaUniqueKey,
                     url: ch.url,
                     name: ch.name,
@@ -311,14 +322,24 @@ final class DatabaseStore: ObservableObject {
                     scanlator: ch.scanlator,
                     sourceOrder: order
                 )
+                if let importedProgress, ch.chapterNumber > 0 && ch.chapterNumber <= importedProgress {
+                    record.isRead = true
+                }
                 chapters.append(record)
+                if !existingByUrl.isEmpty {
+                    newlyAdded.append(ch)
+                }
             }
         }
 
         if let mangaIdx = mangas.firstIndex(where: { $0.uniqueKey == mangaUniqueKey }) {
             mangas[mangaIdx].lastUpdated = Date()
+            if importedProgress != nil && !fetched.isEmpty {
+                mangas[mangaIdx].importedChapterProgress = nil
+            }
         }
         save()
+        return newlyAdded
     }
 
     func toggleChapterRead(uniqueKey: String) {

@@ -39,3 +39,7 @@ targets:
         UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        BGTaskSchedulerPermittedIdentifiers:
+          - app.mihon.ios.refresh
+        UIBackgroundModes:
+          - fetch

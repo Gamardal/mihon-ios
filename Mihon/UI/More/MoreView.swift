@@ -33,6 +33,22 @@ struct MoreView: View {
                     Toggle("Не выключать экран при чтении", isOn: $appState.keepScreenOnInReader)
                 }
 
+                Section("Уведомления") {
+                    Toggle("Уведомлять о новых главах", isOn: Binding(
+                        get: { appState.notificationsEnabled },
+                        set: { enabled in
+                            if enabled {
+                                Task {
+                                    let granted = await NotificationManager.shared.requestAuthorization()
+                                    appState.notificationsEnabled = granted
+                                }
+                            } else {
+                                appState.notificationsEnabled = false
+                            }
+                        }
+                    ))
+                }
+
                 Section("Перенос и бэкап") {
                     NavigationLink {
                         MangaLibImportView()

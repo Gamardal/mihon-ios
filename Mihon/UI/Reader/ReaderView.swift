@@ -13,6 +13,7 @@ struct ReaderView: View {
     @State private var pages: [PageItem] = []
     @State private var currentPageIndex: Int = 0
     @State private var isLoading = true
+    @State private var isRestoringPosition = false
     @State private var errorMessage: String?
     @State private var showHUD = true
     @State private var readingMode: ReadingMode = .rightToLeft
@@ -123,8 +124,9 @@ struct ReaderView: View {
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
-        .onChange(of: currentPageIndex) { _ in
+        .onChange(of: currentPageIndex) { newIndex in
             saveProgress()
+            Task { await ImageCache.shared.prefetch(pages: pages, around: newIndex) }
         }
     }
 
@@ -136,16 +138,31 @@ struct ReaderView: View {
                         ReaderPageImageView(page: page, isWebtoon: true)
                             .id(page.index)
                             .onAppear {
+                                guard !isRestoringPosition else { return }
                                 currentPageIndex = page.index
                                 saveProgress()
+                                Task { await ImageCache.shared.prefetch(pages: pages, around: page.index) }
                             }
                     }
                 }
             }
             .onAppear {
-                if currentPageIndex > 0 && currentPageIndex < pages.count {
-                    proxy.scrollTo(currentPageIndex, anchor: .top)
-                }
+                restoreWebtoonScroll(using: proxy)
+            }
+            .onChange(of: pages.count) { _ in
+                restoreWebtoonScroll(using: proxy)
+            }
+        }
+    }
+
+    private func restoreWebtoonScroll(using proxy: ScrollViewProxy) {
+        let target = currentPageIndex
+        guard target > 0, target < pages.count else { return }
+        isRestoringPosition = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            proxy.scrollTo(target, anchor: .top)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                isRestoringPosition = false
             }
         }
     }
@@ -269,9 +286,12 @@ struct ReaderView: View {
                 scanlator: currentChapter.scanlator
             )
             let fetched = try await source.fetchPageList(sChapter)
-            pages = fetched
-            let savedPage = currentChapter.isRead ? 0 : currentChapter.lastPageRead
+            let latestSavedPage = database.chapters(for: manga.uniqueKey)
+                .first(where: { $0.uniqueKey == currentChapter.uniqueKey })?.lastPageRead ?? currentChapter.lastPageRead
+            let savedPage = currentChapter.isRead ? 0 : latestSavedPage
             currentPageIndex = min(max(0, savedPage), max(0, fetched.count - 1))
+            pages = fetched
+            await ImageCache.shared.prefetch(pages: fetched, around: currentPageIndex)
             saveProgress()
         } catch {
             errorMessage = error.localizedDescription
@@ -284,7 +304,7 @@ struct ReaderView: View {
     }
 
     private func saveProgress() {
-        guard !pages.isEmpty else { return }
+        guard !pages.isEmpty, !isRestoringPosition else { return }
         database.updateReadingProgress(
             manga: manga,
             chapter: currentChapter,
@@ -330,12 +350,21 @@ struct ReaderPageImageView: View {
                     Text("Не удалось загрузить стр. \(page.index + 1)")
                         .font(.caption)
                         .foregroundStyle(.gray)
+                    Button("Повторить") {
+                        failed = false
+                        Task { await loadImage() }
+                    }
+                    .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, minHeight: 300)
             } else {
-                ProgressView()
-                    .tint(.white)
-                    .frame(maxWidth: .infinity, minHeight: isWebtoon ? 320 : 200)
+                ZStack {
+                    Color.black
+                    ProgressView()
+                        .tint(.white)
+                }
+                .frame(maxWidth: .infinity)
+                .modifier(WebtoonPlaceholderAspectModifier(aspectRatio: isWebtoon ? page.aspectRatio : nil))
             }
         }
         .task(id: page.imageUrl) {
@@ -344,31 +373,26 @@ struct ReaderPageImageView: View {
     }
 
     private func loadImage() async {
-        guard let url = URL(string: page.imageUrl) else {
-            failed = true
+        if let cached = await ImageCache.shared.cachedImage(for: page.imageUrl) {
+            uiImage = cached
             return
         }
-
-        if url.isFileURL {
-            uiImage = UIImage(contentsOfFile: url.path)
-            failed = (uiImage == nil)
-            return
-        }
-
-        var request = URLRequest(url: url)
-        page.headers.forEach { key, value in
-            request.setValue(value, forHTTPHeaderField: key)
-        }
-
-        do {
-            let (data, _) = try await URLSession.shared.data(for: request)
-            if let decoded = UIImage(data: data) {
-                uiImage = decoded
-            } else {
-                failed = true
-            }
-        } catch {
+        if let loaded = await ImageCache.shared.loadImage(urlString: page.imageUrl, headers: page.headers) {
+            uiImage = loaded
+        } else {
             failed = true
+        }
+    }
+}
+
+private struct WebtoonPlaceholderAspectModifier: ViewModifier {
+    let aspectRatio: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let aspectRatio {
+            content.aspectRatio(aspectRatio, contentMode: .fit)
+        } else {
+            content.frame(minHeight: 420)
         }
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct UpdatesView: View {
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var database: DatabaseStore
     @State private var isRefreshing = false
 
@@ -91,7 +92,10 @@ struct UpdatesView: View {
             guard let source = SourceManager.shared.source(for: manga.sourceId) else { continue }
             let sManga = manga.toSManga()
             guard let fetched = try? await source.fetchChapterList(sManga) else { continue }
-            database.upsertChapters(mangaUniqueKey: manga.uniqueKey, fetched: fetched)
+            let newlyAdded = database.upsertChapters(mangaUniqueKey: manga.uniqueKey, fetched: fetched)
+            if appState.notificationsEnabled && !newlyAdded.isEmpty {
+                NotificationManager.shared.notifyNewChapters(mangaTitle: manga.title, chapters: newlyAdded)
+            }
         }
     }
 }

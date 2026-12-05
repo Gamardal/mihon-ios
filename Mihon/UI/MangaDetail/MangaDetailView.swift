@@ -228,6 +228,11 @@ struct MangaDetailView: View {
     }
 
     private var nextChapterButtonTitle: String {
+        if let hist = database.history.first(where: { $0.mangaUniqueKey == uniqueKey }),
+           let ch = chapters.first(where: { $0.url == hist.chapterUrl }),
+           !ch.isRead {
+            return "Продолжить (стр. \(ch.lastPageRead + 1))"
+        }
         if chapters.contains(where: { $0.lastPageRead > 0 && !$0.isRead }) {
             return "Продолжить"
         }
@@ -255,6 +260,16 @@ struct MangaDetailView: View {
     }
 
     private func openNextUnreadChapter() {
+        if let hist = database.history.first(where: { $0.mangaUniqueKey == uniqueKey }),
+           let lastChapter = chapters.first(where: { $0.url == hist.chapterUrl }),
+           !lastChapter.isRead {
+            activeChapterToRead = lastChapter
+            return
+        }
+        if let inProgress = chapters.last(where: { $0.lastPageRead > 0 && !$0.isRead }) {
+            activeChapterToRead = inProgress
+            return
+        }
         if let unread = chapters.last(where: { !$0.isRead }) {
             activeChapterToRead = unread
         } else {
