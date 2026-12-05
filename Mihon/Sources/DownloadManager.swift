@@ -8,6 +8,7 @@ final class DownloadManager: ObservableObject {
     @Published private(set) var activeDownloads: Set<String> = []
     @Published private(set) var progressByChapter: [String: Double] = [:]
     @Published private(set) var downloadedChapterKeys: Set<String> = []
+    @Published var lastError: String?
 
     private let fileManager = FileManager.default
 
@@ -66,6 +67,7 @@ final class DownloadManager: ObservableObject {
 
         activeDownloads.insert(key)
         progressByChapter[key] = 0
+        lastError = nil
         defer {
             activeDownloads.remove(key)
             progressByChapter.removeValue(forKey: key)
@@ -80,7 +82,10 @@ final class DownloadManager: ObservableObject {
                 scanlator: chapter.scanlator
             )
             let pages = try await source.fetchPageList(sChapter)
-            guard !pages.isEmpty else { return }
+            guard !pages.isEmpty else {
+                lastError = "Не найдены страницы для «\(chapter.name)»"
+                return
+            }
 
             let dir = chapterDirectoryURL(mangaKey: manga.uniqueKey, chapterKey: key)
             if fileManager.fileExists(atPath: dir.path) {
@@ -100,7 +105,10 @@ final class DownloadManager: ObservableObject {
                 if url.isFileURL {
                     data = try Data(contentsOf: url)
                 } else {
-                    let (fetchedData, _) = try await URLSession.shared.data(for: request)
+                    let (fetchedData, response) = try await URLSession.shared.data(for: request)
+                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        throw SourceError.decodingError("HTTP \(http.statusCode) при загрузке стр. \(index + 1)")
+                    }
                     data = fetchedData
                 }
 
@@ -114,7 +122,7 @@ final class DownloadManager: ObservableObject {
 
             downloadedChapterKeys.insert(key)
         } catch {
-            // Удаляем частично скачанную главу при ошибке
+            lastError = "Ошибка скачивания «\(chapter.name)»: \(error.localizedDescription)"
             let dir = chapterDirectoryURL(mangaKey: manga.uniqueKey, chapterKey: key)
             try? fileManager.removeItem(at: dir)
         }

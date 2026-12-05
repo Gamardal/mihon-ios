@@ -27,62 +27,71 @@ struct MangaDetailView: View {
                 }
             }
 
+            if let dlError = downloadManager.lastError {
+                Section {
+                    Text(dlError)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+
             if !chapters.isEmpty {
                 Section("Главы (\(chapters.count))") {
                     ForEach(chapters) { chapter in
-                        Button {
-                            activeChapterToRead = chapter
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(chapter.name)
-                                        .font(.subheadline.weight(chapter.isRead ? .regular : .semibold))
-                                        .foregroundStyle(chapter.isRead ? .secondary : .primary)
-                                        .lineLimit(2)
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(chapter.name)
+                                    .font(.subheadline.weight(chapter.isRead ? .regular : .semibold))
+                                    .foregroundStyle(chapter.isRead ? .secondary : .primary)
+                                    .lineLimit(2)
 
-                                    HStack(spacing: 8) {
-                                        if let date = chapter.dateUpload {
-                                            Text(date.formatted(date: .abbreviated, time: .omitted))
-                                        }
-                                        if let scanlator = chapter.scanlator, !scanlator.isEmpty {
-                                            Text("• \(scanlator)")
-                                        }
-                                        if chapter.lastPageRead > 0 && !chapter.isRead {
-                                            Text("• Стр. \(chapter.lastPageRead + 1)")
-                                                .foregroundStyle(Color.accentColor)
-                                        }
+                                HStack(spacing: 8) {
+                                    if let date = chapter.dateUpload {
+                                        Text(date.formatted(date: .abbreviated, time: .omitted))
                                     }
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                }
-
-                                Spacer()
-
-                                if downloadManager.activeDownloads.contains(chapter.uniqueKey) {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                } else if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey) {
-                                    Image(systemName: "checkmark.icloud.fill")
-                                        .foregroundStyle(.green)
-                                } else if let manga {
-                                    Button {
-                                        Task {
-                                            await downloadManager.downloadChapter(manga: manga, chapter: chapter)
-                                        }
-                                    } label: {
-                                        Image(systemName: "icloud.and.arrow.down")
-                                            .foregroundStyle(.secondary)
+                                    if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                                        Text("• \(scanlator)")
                                     }
-                                    .buttonStyle(.borderless)
+                                    if chapter.lastPageRead > 0 && !chapter.isRead {
+                                        Text("• Стр. \(chapter.lastPageRead + 1)")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
                                 }
-
-                                if chapter.isRead {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.secondary)
-                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             }
-                            .padding(.vertical, 2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                activeChapterToRead = chapter
+                            }
+
+                            if downloadManager.activeDownloads.contains(chapter.uniqueKey) {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey) {
+                                Image(systemName: "checkmark.icloud.fill")
+                                    .foregroundStyle(.green)
+                            } else if let manga {
+                                Button {
+                                    Task {
+                                        await downloadManager.downloadChapter(manga: manga, chapter: chapter)
+                                    }
+                                } label: {
+                                    Image(systemName: "icloud.and.arrow.down")
+                                        .font(.body)
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(6)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if chapter.isRead {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        .padding(.vertical, 2)
                         .swipeActions(edge: .leading) {
                             if let manga {
                                 if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey) {
