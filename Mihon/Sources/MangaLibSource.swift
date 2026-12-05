@@ -31,6 +31,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
+        let slug = manga.url.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? manga.url
         let fields = [
             "summary",
             "genres",
@@ -40,13 +41,13 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             "manga_status_id"
         ].map { "fields[]=\($0)" }.joined(separator: "&")
 
-        let data = try await get(urlString: "\(apiBase)/manga/\(manga.url)?\(fields)")
-        let response = try JSONDecoder().decode(MLDetailResponse.self, from: data)
+        let data = try await get(urlString: "\(apiBase)/manga/\(slug)?\(fields)")
+        let response = try decode(MLDetailResponse.self, from: data)
         let d = response.data
 
-        let genres = ((d.genres ?? []) + (d.tags ?? [])).map { $0.name }
-        let author = d.authors?.first?.name
-        let artist = d.artists?.first?.name
+        let genres = ((d.genres ?? []) + (d.tags ?? [])).compactMap { $0.name }
+        let author = d.authors?.compactMap(\.name).first
+        let artist = d.artists?.compactMap(\.name).first
         let status: MangaStatus
         switch d.status?.id {
         case 1: status = .ongoing
@@ -59,7 +60,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         return SManga(
             sourceId: id,
             url: manga.url,
-            title: d.rusName ?? d.engName ?? d.name ?? manga.title,
+            title: nonEmpty(d.rusName) ?? nonEmpty(d.engName) ?? nonEmpty(d.name) ?? manga.title,
             author: author,
             artist: artist,
             description: d.summary,
@@ -70,19 +71,22 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchChapterList(_ manga: SManga) async throws -> [SChapter] {
-        let data = try await get(urlString: "\(apiBase)/manga/\(manga.url)/chapters")
-        let response = try JSONDecoder().decode(MLChaptersResponse.self, from: data)
+        let slug = manga.url.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? manga.url
+        let data = try await get(urlString: "\(apiBase)/manga/\(slug)/chapters")
+        let response = try decode(MLChaptersResponse.self, from: data)
 
         return response.data.reversed().map { ch in
-            let chNum = Double(ch.number) ?? 0
-            let volPart = ch.volume.isEmpty ? "" : "Том \(ch.volume) "
+            let vol = ch.volume?.value ?? ""
+            let num = ch.number?.value ?? "0"
+            let chNum = Double(num) ?? 0
+            let volPart = vol.isEmpty ? "" : "Том \(vol) "
             let namePart = (ch.name?.isEmpty == false) ? " — \(ch.name!)" : ""
-            let team = ch.branches?.first?.teams?.first?.name
+            let team = ch.branches?.first?.teams?.compactMap(\.name).first
             let date = ch.branches?.first?.createdAt.flatMap { ISO8601DateFormatter().date(from: $0) }
 
             return SChapter(
-                url: "\(manga.url)|\(ch.volume)|\(ch.number)",
-                name: "\(volPart)Глава \(ch.number)\(namePart)",
+                url: "\(manga.url)|\(vol)|\(num)",
+                name: "\(volPart)Глава \(num)\(namePart)",
                 chapterNumber: chNum,
                 dateUpload: date,
                 scanlator: team
@@ -95,25 +99,26 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         guard parts.count == 3 else {
             throw SourceError.decodingError("Некорректный идентификатор главы MangaLib.")
         }
-        let slug = parts[0]
+        let slug = parts[0].addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parts[0]
         let volume = parts[1].addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parts[1]
         let number = parts[2].addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parts[2]
 
         let imageHost = try await resolveImageServer()
         let data = try await get(urlString: "\(apiBase)/manga/\(slug)/chapter?number=\(number)&volume=\(volume)")
-        let response = try JSONDecoder().decode(MLChapterPagesResponse.self, from: data)
+        let response = try decode(MLChapterPagesResponse.self, from: data)
 
         let headers = [
             "Referer": "\(siteBase)/",
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15"
         ]
 
-        return response.data.pages.enumerated().map { index, page in
+        return response.data.pages.enumerated().compactMap { index, page in
+            guard let rawUrl = page.url, !rawUrl.isEmpty else { return nil }
             let fullUrl: String
-            if page.url.hasPrefix("http") {
-                fullUrl = page.url
+            if rawUrl.hasPrefix("http") {
+                fullUrl = rawUrl
             } else {
-                var cleanPath = page.url
+                var cleanPath = rawUrl
                 while cleanPath.hasPrefix("/") {
                     cleanPath.removeFirst()
                 }
@@ -123,17 +128,77 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         }
     }
 
+    // MARK: - Bookmarks Import
+
+    func fetchUserBookmarks(
+        userIdInput: String,
+        status: Int = 0,
+        bearerToken: String? = nil
+    ) async throws -> [(manga: SManga, category: LibraryCategory)] {
+        let trimmed = userIdInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let userId = Self.extractUserId(from: trimmed) else {
+            throw SourceError.decodingError("Не удалось распознать ID пользователя MangaLib. Введите числовой ID или ссылку вида https://mangalib.me/ru/user/123456.")
+        }
+
+        var result: [(manga: SManga, category: LibraryCategory)] = []
+        var page = 1
+
+        while true {
+            let urlString = "\(apiBase)/bookmarks?user_id=\(userId)&site_id[]=1&status=\(status)&page=\(page)"
+            let data = try await get(urlString: urlString, bearerToken: bearerToken)
+            let response = try decode(MLBookmarksResponse.self, from: data)
+
+            let mapped = response.data.compactMap { item -> (manga: SManga, category: LibraryCategory)? in
+                guard let m = item.media, let slug = m.slugUrl, !slug.isEmpty else { return nil }
+                let sManga = SManga(
+                    sourceId: id,
+                    url: slug,
+                    title: nonEmpty(m.rusName) ?? nonEmpty(m.engName) ?? nonEmpty(m.name) ?? slug,
+                    author: nil,
+                    artist: nil,
+                    description: nil,
+                    genres: [],
+                    status: .unknown,
+                    thumbnailUrl: m.cover?.defaultUrl ?? m.cover?.thumbnail
+                )
+                let category = LibraryCategory.fromMangaLibStatus(item.status)
+                return (manga: sManga, category: category)
+            }
+            result.append(contentsOf: mapped)
+
+            if response.links?.next == nil || response.data.isEmpty {
+                break
+            }
+            page += 1
+        }
+
+        return result
+    }
+
+    private static func extractUserId(from input: String) -> String? {
+        if input.allSatisfy({ $0.isNumber }), !input.isEmpty {
+            return input
+        }
+        let pattern = #"user/(\d+)"#
+        if let range = input.range(of: pattern, options: .regularExpression) {
+            let match = String(input[range])
+            return match.replacingOccurrences(of: "user/", with: "")
+        }
+        return nil
+    }
+
     // MARK: - Helpers
 
     private func fetchCatalog(urlString: String) async throws -> MangaPage {
         let data = try await get(urlString: urlString)
-        let response = try JSONDecoder().decode(MLCatalogResponse.self, from: data)
+        let response = try decode(MLCatalogResponse.self, from: data)
 
-        let mangas = response.data.map { item -> SManga in
-            SManga(
+        let mangas = response.data.compactMap { item -> SManga? in
+            guard let slug = item.slugUrl, !slug.isEmpty else { return nil }
+            return SManga(
                 sourceId: id,
-                url: item.slugUrl,
-                title: item.rusName ?? item.engName ?? item.name ?? item.slugUrl,
+                url: slug,
+                title: nonEmpty(item.rusName) ?? nonEmpty(item.engName) ?? nonEmpty(item.name) ?? slug,
                 author: nil,
                 artist: nil,
                 description: nil,
@@ -161,59 +226,6 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         return "https://img2.imglib.info"
     }
 
-    // MARK: - Bookmarks Import
-
-    func fetchUserBookmarks(userIdInput: String, status: Int = 0, bearerToken: String? = nil) async throws -> [SManga] {
-        let trimmed = userIdInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let userId = Self.extractUserId(from: trimmed) else {
-            throw SourceError.decodingError("Не удалось распознать ID пользователя MangaLib. Введите числовой ID или ссылку вида https://mangalib.me/ru/user/123456.")
-        }
-
-        var result: [SManga] = []
-        var page = 1
-
-        while true {
-            let urlString = "\(apiBase)/bookmarks?user_id=\(userId)&site_id[]=1&status=\(status)&page=\(page)"
-            let data = try await get(urlString: urlString, bearerToken: bearerToken)
-            let response = try JSONDecoder().decode(MLBookmarksResponse.self, from: data)
-
-            let mapped = response.data.compactMap { item -> SManga? in
-                guard let m = item.media else { return nil }
-                return SManga(
-                    sourceId: id,
-                    url: m.slugUrl,
-                    title: m.rusName ?? m.engName ?? m.name ?? m.slugUrl,
-                    author: nil,
-                    artist: nil,
-                    description: nil,
-                    genres: [],
-                    status: .unknown,
-                    thumbnailUrl: m.cover?.defaultUrl ?? m.cover?.thumbnail
-                )
-            }
-            result.append(contentsOf: mapped)
-
-            if response.links?.next == nil || response.data.isEmpty {
-                break
-            }
-            page += 1
-        }
-
-        return result
-    }
-
-    private static func extractUserId(from input: String) -> String? {
-        if input.allSatisfy({ $0.isNumber }), !input.isEmpty {
-            return input
-        }
-        let pattern = #"user/(\d+)"#
-        if let range = input.range(of: pattern, options: .regularExpression) {
-            let match = String(input[range])
-            return match.replacingOccurrences(of: "user/", with: "")
-        }
-        return nil
-    }
-
     private func get(urlString: String, bearerToken: String? = nil) async throws -> Data {
         guard let url = URL(string: urlString) else { throw SourceError.invalidURL }
         var request = URLRequest(url: url)
@@ -233,9 +245,43 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         }
         return data
     }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch let decodingError as DecodingError {
+            throw SourceError.decodingError("Ошибка формата MangaLib (\(decodingError.localizedDescription))")
+        } catch {
+            throw SourceError.decodingError(error.localizedDescription)
+        }
+    }
+
+    private func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return value
+    }
 }
 
 // MARK: - MangaLib DTOs
+
+private struct FlexibleString: Decodable {
+    let value: String
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let str = try? container.decode(String.self) {
+            value = str
+        } else if let intVal = try? container.decode(Int.self) {
+            value = String(intVal)
+        } else if let dblVal = try? container.decode(Double.self) {
+            value = String(dblVal)
+        } else {
+            value = ""
+        }
+    }
+}
 
 private struct MLCatalogResponse: Decodable {
     let data: [MLCatalogItem]
@@ -247,7 +293,7 @@ private struct MLLinks: Decodable {
 }
 
 private struct MLCatalogItem: Decodable {
-    let slugUrl: String
+    let slugUrl: String?
     let name: String?
     let rusName: String?
     let engName: String?
@@ -297,7 +343,7 @@ private struct MLDetailData: Decodable {
 }
 
 private struct MLNamedEntity: Decodable {
-    let name: String
+    let name: String?
 }
 
 private struct MLStatus: Decodable {
@@ -309,8 +355,8 @@ private struct MLChaptersResponse: Decodable {
 }
 
 private struct MLChapterItem: Decodable {
-    let volume: String
-    let number: String
+    let volume: FlexibleString?
+    let number: FlexibleString?
     let name: String?
     let branches: [MLChapterBranch]?
 }
@@ -334,7 +380,7 @@ private struct MLChapterPagesData: Decodable {
 }
 
 private struct MLPage: Decodable {
-    let url: String
+    let url: String?
 }
 
 private struct MLConstantsResponse: Decodable {
@@ -361,5 +407,6 @@ private struct MLBookmarksResponse: Decodable {
 }
 
 private struct MLBookmarkItem: Decodable {
+    let status: Int?
     let media: MLCatalogItem?
 }

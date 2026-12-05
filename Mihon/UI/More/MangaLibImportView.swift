@@ -47,7 +47,7 @@ struct MangaLibImportView: View {
             } header: {
                 Text("Профиль MangaLib")
             } footer: {
-                Text("Например: 123456 или https://mangalib.me/ru/user/123456. Профиль должен быть открыт в настройках приватности MangaLib.")
+                Text("Например: 123456 или https://mangalib.me/ru/user/123456. При выборе «Все закладки» тайтлы автоматически разложатся по категориям (Читаю, В планах, Прочитано и т.д.).")
             }
 
             Section {

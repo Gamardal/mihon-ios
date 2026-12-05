@@ -38,6 +38,39 @@ enum ReadingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum LibraryCategory: String, Codable, CaseIterable, Identifiable, Sendable {
+    case reading
+    case planned
+    case completed
+    case favorites
+    case dropped
+    case uncategorized
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .reading: return "Читаю"
+        case .planned: return "В планах"
+        case .completed: return "Прочитано"
+        case .favorites: return "Любимое"
+        case .dropped: return "Брошено"
+        case .uncategorized: return "Без категории"
+        }
+    }
+
+    static func fromMangaLibStatus(_ status: Int?) -> LibraryCategory {
+        switch status {
+        case 1: return .reading
+        case 2: return .planned
+        case 3: return .dropped
+        case 4: return .completed
+        case 5: return .favorites
+        default: return .reading
+        }
+    }
+}
+
 struct SManga: Identifiable, Hashable, Codable, Sendable {
     var id: String { "\(sourceId)::\(url)" }
     let sourceId: String

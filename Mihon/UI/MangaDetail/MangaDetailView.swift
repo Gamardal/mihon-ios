@@ -181,27 +181,47 @@ struct MangaDetailView: View {
 
     private var actionButtonsSection: some View {
         Section {
-            HStack(spacing: 12) {
-                Button {
-                    database.toggleLibrary(uniqueKey: uniqueKey)
-                } label: {
-                    Label(
-                        (manga?.inLibrary ?? false) ? "В библиотеке" : "В библиотеку",
-                        systemImage: (manga?.inLibrary ?? false) ? "heart.fill" : "heart"
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .tint((manga?.inLibrary ?? false) ? .pink : .accentColor)
-
-                Button {
-                    openNextUnreadChapter()
-                } label: {
-                    Label(nextChapterButtonTitle, systemImage: "play.fill")
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Button {
+                        database.toggleLibrary(uniqueKey: uniqueKey)
+                    } label: {
+                        Label(
+                            (manga?.inLibrary ?? false) ? "В библиотеке" : "В библиотеку",
+                            systemImage: (manga?.inLibrary ?? false) ? "heart.fill" : "heart"
+                        )
                         .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint((manga?.inLibrary ?? false) ? .pink : .accentColor)
+
+                    Button {
+                        openNextUnreadChapter()
+                    } label: {
+                        Label(nextChapterButtonTitle, systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(chapters.isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(chapters.isEmpty)
+
+                if let manga, manga.inLibrary {
+                    HStack {
+                        Label("Категория", systemImage: "folder")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("Категория", selection: Binding(
+                            get: { manga.libraryCategory },
+                            set: { database.setLibraryCategory(uniqueKey: uniqueKey, category: $0) }
+                        )) {
+                            ForEach(LibraryCategory.allCases) { category in
+                                Text(category.title).tag(category)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
             }
             .padding(.vertical, 4)
         }

@@ -17,6 +17,12 @@ struct MangaRecord: Identifiable, Codable, Hashable {
     var dateAdded: Date
     var lastUpdated: Date
     var preferredReadingModeRaw: String?
+    var libraryCategoryRaw: String?
+
+    var libraryCategory: LibraryCategory {
+        get { libraryCategoryRaw.flatMap(LibraryCategory.init) ?? .reading }
+        set { libraryCategoryRaw = newValue.rawValue }
+    }
 
     var status: MangaStatus {
         get { MangaStatus(rawValue: statusRaw) ?? .unknown }
@@ -234,12 +240,20 @@ final class DatabaseStore: ObservableObject {
         save()
     }
 
+    func setLibraryCategory(uniqueKey: String, category: LibraryCategory) {
+        guard let idx = mangas.firstIndex(where: { $0.uniqueKey == uniqueKey }) else { return }
+        mangas[idx].libraryCategory = category
+        save()
+    }
+
     @discardableResult
-    func importToLibrary(_ items: [SManga]) -> Int {
+    func importToLibrary(_ items: [(manga: SManga, category: LibraryCategory)]) -> Int {
         var addedCount = 0
-        for sManga in items {
+        for entry in items {
+            let sManga = entry.manga
             let key = sManga.id
             if let idx = mangas.firstIndex(where: { $0.uniqueKey == key }) {
+                mangas[idx].libraryCategory = entry.category
                 if !mangas[idx].inLibrary {
                     mangas[idx].inLibrary = true
                     mangas[idx].dateAdded = Date()
@@ -258,6 +272,7 @@ final class DatabaseStore: ObservableObject {
                     thumbnailUrl: sManga.thumbnailUrl,
                     inLibrary: true
                 )
+                record.libraryCategory = entry.category
                 record.dateAdded = Date()
                 mangas.append(record)
                 addedCount += 1
