@@ -3,6 +3,7 @@ import SwiftUI
 struct MoreView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var downloadManager = DownloadManager.shared
     @State private var copiedSourceURL = false
 
     var body: some View {
@@ -59,7 +60,16 @@ struct MoreView: View {
                     }
                 }
 
-                Section("Локальные файлы") {
+                Section("Офлайн-загрузки и файлы") {
+                    LabeledContent("Скачано глав", value: "\(downloadManager.downloadedChapterKeys.count)")
+                    LabeledContent("Занято места", value: downloadManager.totalDownloadedSizeString())
+
+                    if !downloadManager.downloadedChapterKeys.isEmpty {
+                        Button("Удалить все скачанные главы", role: .destructive) {
+                            downloadManager.clearAllDownloads()
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Путь для локальной манги")
                             .font(.subheadline)

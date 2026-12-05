@@ -267,15 +267,28 @@ struct ReaderView: View {
     // MARK: - Loading & Progress
 
     private func loadPages() async {
-        guard let source = SourceManager.shared.source(for: manga.sourceId) else {
-            errorMessage = "Источник «\(manga.sourceId)» не найден."
-            isLoading = false
-            return
-        }
-
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+
+        if let localPages = DownloadManager.shared.downloadedPages(
+            mangaKey: manga.uniqueKey,
+            chapterKey: currentChapter.uniqueKey
+        ) {
+            let latestSavedPage = database.chapters(for: manga.uniqueKey)
+                .first(where: { $0.uniqueKey == currentChapter.uniqueKey })?.lastPageRead ?? currentChapter.lastPageRead
+            let savedPage = currentChapter.isRead ? 0 : latestSavedPage
+            currentPageIndex = min(max(0, savedPage), max(0, localPages.count - 1))
+            pages = localPages
+            await ImageCache.shared.prefetch(pages: localPages, around: currentPageIndex)
+            saveProgress()
+            return
+        }
+
+        guard let source = SourceManager.shared.source(for: manga.sourceId) else {
+            errorMessage = "Источник «\(manga.sourceId)» не найден."
+            return
+        }
 
         do {
             let sChapter = SChapter(

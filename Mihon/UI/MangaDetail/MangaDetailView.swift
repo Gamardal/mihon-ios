@@ -4,6 +4,7 @@ struct MangaDetailView: View {
     let sManga: SManga
 
     @EnvironmentObject private var database: DatabaseStore
+    @ObservedObject private var downloadManager = DownloadManager.shared
 
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -57,12 +58,53 @@ struct MangaDetailView: View {
 
                                 Spacer()
 
+                                if downloadManager.activeDownloads.contains(chapter.uniqueKey) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey) {
+                                    Image(systemName: "checkmark.icloud.fill")
+                                        .foregroundStyle(.green)
+                                } else if let manga {
+                                    Button {
+                                        Task {
+                                            await downloadManager.downloadChapter(manga: manga, chapter: chapter)
+                                        }
+                                    } label: {
+                                        Image(systemName: "icloud.and.arrow.down")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+
                                 if chapter.isRead {
                                     Image(systemName: "checkmark.circle.fill")
                                         .foregroundStyle(.secondary)
                                 }
                             }
                             .padding(.vertical, 2)
+                        }
+                        .swipeActions(edge: .leading) {
+                            if let manga {
+                                if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey) {
+                                    Button(role: .destructive) {
+                                        downloadManager.deleteDownloadedChapter(
+                                            mangaKey: manga.uniqueKey,
+                                            chapterKey: chapter.uniqueKey
+                                        )
+                                    } label: {
+                                        Label("Удалить", systemImage: "trash")
+                                    }
+                                } else {
+                                    Button {
+                                        Task {
+                                            await downloadManager.downloadChapter(manga: manga, chapter: chapter)
+                                        }
+                                    } label: {
+                                        Label("Скачать", systemImage: "icloud.and.arrow.down")
+                                    }
+                                    .tint(.green)
+                                }
+                            }
                         }
                         .swipeActions(edge: .trailing) {
                             Button {
@@ -92,16 +134,42 @@ struct MangaDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    Task { await refreshFromSource() }
-                } label: {
-                    if isLoading {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "arrow.clockwise")
+                HStack(spacing: 12) {
+                    if let manga, !chapters.isEmpty {
+                        Menu {
+                            Button {
+                                let unread = chapters.filter { !$0.isRead }.reversed()
+                                Task {
+                                    await downloadManager.downloadChapters(manga: manga, chapters: Array(unread))
+                                }
+                            } label: {
+                                Label("Скачать все непрочитанные", systemImage: "icloud.and.arrow.down")
+                            }
+
+                            Button {
+                                let next5 = Array(chapters.filter { !$0.isRead }.reversed().prefix(5))
+                                Task {
+                                    await downloadManager.downloadChapters(manga: manga, chapters: next5)
+                                }
+                            } label: {
+                                Label("Скачать следующие 5 глав", systemImage: "5.circle")
+                            }
+                        } label: {
+                            Image(systemName: "icloud.and.arrow.down")
+                        }
                     }
+
+                    Button {
+                        Task { await refreshFromSource() }
+                    } label: {
+                        if isLoading {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(isLoading)
                 }
-                .disabled(isLoading)
             }
         }
         .fullScreenCover(item: $activeChapterToRead) { chapter in
