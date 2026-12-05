@@ -1,0 +1,287 @@
+import SwiftUI
+
+struct BrowseView: View {
+    @ObservedObject private var sourceManager = SourceManager.shared
+    @EnvironmentObject private var database: DatabaseStore
+
+    @State private var showingPluginEditor = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Источники") {
+                    ForEach(sourceManager.sources, id: \.id) { source in
+                        NavigationLink {
+                            SourceCatalogView(source: source)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: source.isJSPlugin ? "puzzlepiece.extension" : "globe")
+                                    .font(.title3)
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 28)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(source.name)
+                                        .font(.body.weight(.medium))
+                                    Text(source.lang.uppercased() + (source.isJSPlugin ? " • JS" : ""))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+
+                Section("JS-расширения (JavaScriptCore)") {
+                    if database.plugins.isEmpty {
+                        Text("Нет установленных JS-плагинов")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(database.plugins) { plugin in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(plugin.name)
+                                        .font(.body)
+                                    Text("v\(plugin.version) • \(plugin.lang)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { plugin.isEnabled },
+                                    set: { newValue in
+                                        database.setPluginEnabled(pluginId: plugin.pluginId, isEnabled: newValue)
+                                        sourceManager.reloadPlugins(from: database)
+                                    }
+                                ))
+                                .labelsHidden()
+                            }
+                        }
+                        .onDelete(perform: deletePlugins)
+                    }
+
+                    Button {
+                        showingPluginEditor = true
+                    } label: {
+                        Label("Добавить JS-плагин", systemImage: "plus.circle")
+                    }
+                }
+            }
+            .navigationTitle("Каталог")
+            .sheet(isPresented: $showingPluginEditor) {
+                JSPluginEditorView()
+            }
+        }
+    }
+
+    private func deletePlugins(at offsets: IndexSet) {
+        database.deletePlugins(at: offsets)
+        sourceManager.reloadPlugins(from: database)
+    }
+}
+
+struct SourceCatalogView: View {
+    let source: any MangaSource
+
+    enum BrowseMode: String, CaseIterable, Identifiable {
+        case popular = "Популярное"
+        case latest = "Новое"
+        var id: String { rawValue }
+    }
+
+    @State private var mode: BrowseMode = .popular
+    @State private var searchQuery = ""
+    @State private var mangas: [SManga] = []
+    @State private var currentPage = 1
+    @State private var hasNextPage = false
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Режим", selection: $mode) {
+                ForEach(BrowseMode.allCases) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .onChange(of: mode) { _ in
+                Task { await reload() }
+            }
+
+            if let errorMessage {
+                EmptyStateView(
+                    title: "Ошибка загрузки",
+                    systemImage: "exclamationmark.triangle",
+                    description: errorMessage,
+                    actionTitle: "Повторить"
+                ) {
+                    Task { await reload() }
+                }
+            } else if mangas.isEmpty && isLoading {
+                Spacer()
+                ProgressView("Загрузка каталога…")
+                Spacer()
+            } else if mangas.isEmpty {
+                EmptyStateView(
+                    title: "Ничего не найдено",
+                    systemImage: "magnifyingglass"
+                )
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 16) {
+                        ForEach(mangas) { manga in
+                            NavigationLink {
+                                MangaDetailView(sManga: manga)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    MangaCoverView(urlString: manga.thumbnailUrl)
+                                    Text(manga.title)
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding()
+
+                    if hasNextPage {
+                        Button {
+                            Task { await loadNextPage() }
+                        } label: {
+                            if isLoading {
+                                ProgressView()
+                            } else {
+                                Text("Загрузить ещё")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .padding(.bottom, 20)
+                    }
+                }
+            }
+        }
+        .navigationTitle(source.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchQuery, prompt: "Поиск в \(source.name)")
+        .onSubmit(of: .search) {
+            Task { await reload() }
+        }
+        .onChange(of: searchQuery) { newValue in
+            if newValue.isEmpty {
+                Task { await reload() }
+            }
+        }
+        .task {
+            if mangas.isEmpty {
+                await reload()
+            }
+        }
+    }
+
+    private func reload() async {
+        currentPage = 1
+        mangas = []
+        await fetch(page: 1, append: false)
+    }
+
+    private func loadNextPage() async {
+        guard !isLoading, hasNextPage else { return }
+        await fetch(page: currentPage + 1, append: true)
+    }
+
+    private func fetch(page: Int, append: Bool) async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let result: MangaPage
+            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                result = try await source.fetchSearchManga(page: page, query: trimmed)
+            } else if mode == .popular {
+                result = try await source.fetchPopularManga(page: page)
+            } else {
+                result = try await source.fetchLatestUpdates(page: page)
+            }
+
+            if append {
+                mangas.append(contentsOf: result.mangas)
+            } else {
+                mangas = result.mangas
+            }
+            currentPage = page
+            hasNextPage = result.hasNextPage
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct JSPluginEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var database: DatabaseStore
+
+    @State private var pluginId = "custom-js-\(Int.random(in: 100...999))"
+    @State private var name = "Мой JS-источник"
+    @State private var lang = "ru"
+    @State private var scriptCode = SourceManager.sampleJSPluginTemplate
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Метаданные") {
+                    TextField("ID плагина", text: $pluginId)
+                        .textInputAutocapitalization(.never)
+                    TextField("Название", text: $name)
+                    TextField("Язык (ru/en/multi)", text: $lang)
+                        .textInputAutocapitalization(.never)
+                }
+
+                Section("JavaScript-код") {
+                    TextEditor(text: $scriptCode)
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(minHeight: 260)
+                }
+            }
+            .navigationTitle("Новый JS-плагин")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Сохранить") {
+                        let plugin = InstalledPluginRecord(
+                            pluginId: pluginId,
+                            name: name,
+                            lang: lang,
+                            version: "1.0.0",
+                            scriptCode: scriptCode,
+                            isEnabled: true,
+                            installedAt: Date()
+                        )
+                        database.addPlugin(plugin)
+                        SourceManager.shared.reloadPlugins(from: database)
+                        dismiss()
+                    }
+                    .disabled(pluginId.isEmpty || name.isEmpty || scriptCode.isEmpty)
+                }
+            }
+        }
+    }
+}

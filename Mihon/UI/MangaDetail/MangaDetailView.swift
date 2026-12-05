@@ -1,0 +1,244 @@
+import SwiftUI
+
+struct MangaDetailView: View {
+    let sManga: SManga
+
+    @EnvironmentObject private var database: DatabaseStore
+
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var activeChapterToRead: ChapterRecord?
+
+    private var uniqueKey: String { sManga.id }
+    private var manga: MangaRecord? { database.manga(for: uniqueKey) }
+    private var chapters: [ChapterRecord] { database.chapters(for: uniqueKey) }
+
+    var body: some View {
+        List {
+            headerSection
+            actionButtonsSection
+
+            if let errorMessage {
+                Section {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if !chapters.isEmpty {
+                Section("Главы (\(chapters.count))") {
+                    ForEach(chapters) { chapter in
+                        Button {
+                            activeChapterToRead = chapter
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(chapter.name)
+                                        .font(.subheadline.weight(chapter.isRead ? .regular : .semibold))
+                                        .foregroundStyle(chapter.isRead ? .secondary : .primary)
+                                        .lineLimit(2)
+
+                                    HStack(spacing: 8) {
+                                        if let date = chapter.dateUpload {
+                                            Text(date.formatted(date: .abbreviated, time: .omitted))
+                                        }
+                                        if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                                            Text("• \(scanlator)")
+                                        }
+                                        if chapter.lastPageRead > 0 && !chapter.isRead {
+                                            Text("• Стр. \(chapter.lastPageRead + 1)")
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+
+                                if chapter.isRead {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button {
+                                database.toggleChapterRead(uniqueKey: chapter.uniqueKey)
+                            } label: {
+                                Label(
+                                    chapter.isRead ? "Не прочитано" : "Прочитано",
+                                    systemImage: chapter.isRead ? "eye.slash" : "checkmark"
+                                )
+                            }
+                            .tint(.blue)
+                        }
+                    }
+                }
+            } else if isLoading {
+                Section {
+                    HStack {
+                        Spacer()
+                        ProgressView("Загрузка глав…")
+                        Spacer()
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(manga?.title ?? sManga.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    Task { await refreshFromSource() }
+                } label: {
+                    if isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(isLoading)
+            }
+        }
+        .fullScreenCover(item: $activeChapterToRead) { chapter in
+            if let manga {
+                ReaderView(
+                    manga: manga,
+                    chapters: chapters,
+                    initialChapter: chapter
+                )
+            }
+        }
+        .task {
+            let record = database.getOrCreateManga(from: sManga)
+            if database.chapters(for: record.uniqueKey).isEmpty {
+                await refreshFromSource()
+            }
+        }
+    }
+
+    // MARK: - Subviews
+
+    private var headerSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
+                    MangaCoverView(urlString: manga?.thumbnailUrl ?? sManga.thumbnailUrl)
+                        .frame(width: 110)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(manga?.title ?? sManga.title)
+                            .font(.headline)
+
+                        if let author = manga?.author ?? sManga.author, !author.isEmpty {
+                            Label(author, systemImage: "person")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Label((manga?.status ?? sManga.status).localizedTitle, systemImage: "clock")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if let source = SourceManager.shared.source(for: sManga.sourceId) {
+                            Label(source.name, systemImage: "globe")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                let desc = manga?.mangaDescription ?? sManga.description ?? ""
+                if !desc.isEmpty {
+                    Text(desc)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(5)
+                }
+
+                let genres = manga?.genres ?? sManga.genres
+                if !genres.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(genres, id: \.self) { genre in
+                                Text(genre)
+                                    .font(.caption2)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color(.secondarySystemFill), in: Capsule())
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private var actionButtonsSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                Button {
+                    database.toggleLibrary(uniqueKey: uniqueKey)
+                } label: {
+                    Label(
+                        (manga?.inLibrary ?? false) ? "В библиотеке" : "В библиотеку",
+                        systemImage: (manga?.inLibrary ?? false) ? "heart.fill" : "heart"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint((manga?.inLibrary ?? false) ? .pink : .accentColor)
+
+                Button {
+                    openNextUnreadChapter()
+                } label: {
+                    Label(nextChapterButtonTitle, systemImage: "play.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(chapters.isEmpty)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var nextChapterButtonTitle: String {
+        if chapters.contains(where: { $0.lastPageRead > 0 && !$0.isRead }) {
+            return "Продолжить"
+        }
+        return "Читать"
+    }
+
+    // MARK: - Data Logic
+
+    private func refreshFromSource() async {
+        guard let source = SourceManager.shared.source(for: sManga.sourceId) else { return }
+
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let updatedDetails = try await source.fetchMangaDetails(sManga)
+            database.updateManga(uniqueKey: uniqueKey, from: updatedDetails)
+
+            let fetchedChapters = try await source.fetchChapterList(sManga)
+            database.upsertChapters(mangaUniqueKey: uniqueKey, fetched: fetchedChapters)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func openNextUnreadChapter() {
+        if let unread = chapters.last(where: { !$0.isRead }) {
+            activeChapterToRead = unread
+        } else {
+            activeChapterToRead = chapters.last
+        }
+    }
+}

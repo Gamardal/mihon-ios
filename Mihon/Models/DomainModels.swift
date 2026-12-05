@@ -1,0 +1,80 @@
+import Foundation
+
+enum MangaStatus: Int, Codable, CaseIterable, Sendable {
+    case unknown = 0
+    case ongoing = 1
+    case completed = 2
+    case licensed = 3
+    case publishingFinished = 4
+    case cancelled = 5
+    case onHiatus = 6
+
+    var localizedTitle: String {
+        switch self {
+        case .unknown: return "Неизвестно"
+        case .ongoing: return "Онгоинг"
+        case .completed: return "Завершена"
+        case .licensed: return "Лицензирована"
+        case .publishingFinished: return "Выпуск завершён"
+        case .cancelled: return "Отменена"
+        case .onHiatus: return "На паузе"
+        }
+    }
+}
+
+enum ReadingMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case leftToRight = "ltr"
+    case rightToLeft = "rtl"
+    case webtoon = "webtoon"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .leftToRight: return "Слева направо"
+        case .rightToLeft: return "Справа налево (Манга)"
+        case .webtoon: return "Вебтун (Вертикально)"
+        }
+    }
+}
+
+struct SManga: Identifiable, Hashable, Codable, Sendable {
+    var id: String { "\(sourceId)::\(url)" }
+    let sourceId: String
+    let url: String
+    var title: String
+    var author: String?
+    var artist: String?
+    var description: String?
+    var genres: [String]
+    var status: MangaStatus
+    var thumbnailUrl: String?
+}
+
+struct SChapter: Identifiable, Hashable, Codable, Sendable {
+    var id: String { url }
+    let url: String
+    var name: String
+    var chapterNumber: Double
+    var dateUpload: Date?
+    var scanlator: String?
+}
+
+struct PageItem: Identifiable, Hashable, Codable, Sendable {
+    var id: Int { index }
+    let index: Int
+    let imageUrl: String
+    var headers: [String: String] = [:]
+}
+
+struct MangaPage: Sendable {
+    let mangas: [SManga]
+    let hasNextPage: Bool
+}
+
+struct SourceInfo: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let lang: String
+    let isJSPlugin: Bool
+}
