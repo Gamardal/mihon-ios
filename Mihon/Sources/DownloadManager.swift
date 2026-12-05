@@ -115,8 +115,10 @@ final class DownloadManager: ObservableObject {
                 try await withThrowingTaskGroup(of: (Int, Data, String).self) { group in
                     for page in slice {
                         group.addTask {
-                            guard let url = URL(string: page.imageUrl) else {
-                                throw SourceError.invalidURL
+                            let resolvedURL = URL(string: page.imageUrl)
+                                ?? page.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
+                            guard let url = resolvedURL else {
+                                throw SourceError.decodingError("Некорректный URL страницы: \(page.imageUrl)")
                             }
                             let data: Data
                             if url.isFileURL {

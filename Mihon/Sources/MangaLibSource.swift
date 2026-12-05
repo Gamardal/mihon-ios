@@ -235,7 +235,11 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     }
 
     private func get(urlString: String, bearerToken: String? = nil) async throws -> Data {
-        guard let url = URL(string: urlString) else { throw SourceError.invalidURL }
+        let resolvedURL = URL(string: urlString)
+            ?? urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
+        guard let url = resolvedURL else {
+            throw SourceError.decodingError("Некорректный URL MangaLib: \(urlString)")
+        }
         var request = URLRequest(url: url)
         request.setValue("1", forHTTPHeaderField: "Site-Id")
         request.setValue(siteBase, forHTTPHeaderField: "Origin")
