@@ -104,12 +104,24 @@ struct MoreView: View {
                         }
                     }
 
+                    if let altURL = AppUpdater.addToAltStoreURL {
+                        Link(destination: altURL) {
+                            Label("Добавить источник в AltStore", systemImage: "plus.app")
+                        }
+                    }
+
+                    if let sideURL = AppUpdater.addToSideStoreURL {
+                        Link(destination: sideURL) {
+                            Label("Добавить источник в SideStore", systemImage: "plus.app.fill")
+                        }
+                    }
+
                     Button {
                         UIPasteboard.general.string = AppUpdater.altStoreSourceURL
                         copiedSourceURL = true
                     } label: {
                         Label(
-                            copiedSourceURL ? "Ссылка скопирована!" : "Скопировать источник для AltStore / SideStore",
+                            copiedSourceURL ? "Ссылка скопирована!" : "Скопировать ссылку источника (JSON)",
                             systemImage: copiedSourceURL ? "checkmark" : "doc.on.doc"
                         )
                     }

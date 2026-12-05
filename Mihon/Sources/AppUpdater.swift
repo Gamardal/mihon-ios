@@ -20,6 +20,16 @@ final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
     static let altStoreSourceURL = "https://github.com/Gamardal/mihon-ios/releases/latest/download/altstore-source.json"
 
+    static var addToAltStoreURL: URL? {
+        guard let encoded = altStoreSourceURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        return URL(string: "altstore://source?url=\(encoded)")
+    }
+
+    static var addToSideStoreURL: URL? {
+        guard let encoded = altStoreSourceURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        return URL(string: "sidestore://source?url=\(encoded)")
+    }
+
     @Published var isChecking = false
     @Published var latestRelease: AppReleaseInfo?
     @Published var statusMessage: String?
