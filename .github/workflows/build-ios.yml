@@ -20,7 +20,7 @@ jobs:
       - name: Set build version
         id: ver
         run: |
-          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          VERSION="1.0.${GITHUB_RUN_NUMBER}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
