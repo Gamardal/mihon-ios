@@ -1,27 +1,30 @@
 import Foundation
 
-final class ReMangaSource: MangaSource {
+final class ReMangaSource: MangaSource, @unchecked Sendable {
     let id = "remanga"
     let name = "ReManga"
     let lang = "ru"
     let isJSPlugin = false
 
-    private let apiBase = "https://api.remanga.org/api"
+    private let apiBase = "https://api.remanga.org/api/v2"
     private let siteBase = "https://remanga.org"
     private let session: URLSession
+    private let sslDelegate = ReMangaSSLDelegate()
 
-    init(session: URLSession = .shared) {
-        self.session = session
+    init() {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        self.session = URLSession(configuration: config, delegate: sslDelegate, delegateQueue: nil)
     }
 
     func fetchPopularManga(page: Int) async throws -> MangaPage {
         let urlString = "\(apiBase)/search/catalog/?ordering=-rating&page=\(page)&count=20"
-        return try await fetchCatalog(urlString: urlString, page: page)
+        return try await fetchCatalog(urlString: urlString)
     }
 
     func fetchLatestUpdates(page: Int) async throws -> MangaPage {
         let urlString = "\(apiBase)/search/catalog/?ordering=-chapter_date&page=\(page)&count=20"
-        return try await fetchCatalog(urlString: urlString, page: page)
+        return try await fetchCatalog(urlString: urlString)
     }
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
@@ -29,32 +32,31 @@ final class ReMangaSource: MangaSource {
             throw SourceError.invalidURL
         }
         let urlString = "\(apiBase)/search/?query=\(encoded)&page=\(page)&count=20"
-        return try await fetchCatalog(urlString: urlString, page: page)
+        return try await fetchCatalog(urlString: urlString)
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
         let data = try await get(urlString: "\(apiBase)/titles/\(manga.url)/")
-        let response = try JSONDecoder().decode(RMDetailResponse.self, from: data)
-        let c = response.content
+        let d = try JSONDecoder().decode(RMDetailContent.self, from: data)
 
-        let genres = (c.genres ?? []).map { $0.name }
-        let thumb = resolveImageURL(c.img?.high ?? c.img?.mid ?? c.img?.low)
-        let plainDesc = c.description?
+        let genres = (d.genres ?? []).map { $0.name }
+        let thumb = resolveImageURL(d.cover?.high ?? d.cover?.mid ?? d.cover?.low)
+        let plainDesc = d.description?
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         let status: MangaStatus
-        switch c.status?.id {
+        switch d.status?.id {
         case 0: status = .completed
         case 1: status = .ongoing
-        case 2: status = .onHiatus
+        case 2, 3: status = .onHiatus
         default: status = .unknown
         }
 
         return SManga(
             sourceId: id,
             url: manga.url,
-            title: c.rusName ?? c.enName ?? manga.title,
+            title: d.mainName ?? d.secondaryName ?? manga.title,
             author: nil,
             artist: nil,
             description: plainDesc,
@@ -66,8 +68,8 @@ final class ReMangaSource: MangaSource {
 
     func fetchChapterList(_ manga: SManga) async throws -> [SChapter] {
         let detailData = try await get(urlString: "\(apiBase)/titles/\(manga.url)/")
-        let detail = try JSONDecoder().decode(RMDetailResponse.self, from: detailData)
-        guard let branchId = detail.content.branches?.first?.id else {
+        let detail = try JSONDecoder().decode(RMDetailContent.self, from: detailData)
+        guard let branchId = detail.branches?.first?.id else {
             return []
         }
 
@@ -78,7 +80,7 @@ final class ReMangaSource: MangaSource {
             let urlString = "\(apiBase)/titles/chapters/?branch_id=\(branchId)&ordering=-index&page=\(page)&count=100"
             let data = try await get(urlString: urlString)
             let response = try JSONDecoder().decode(RMChapterListResponse.self, from: data)
-            let items = response.content
+            let items = response.results
 
             if items.isEmpty { break }
 
@@ -100,7 +102,7 @@ final class ReMangaSource: MangaSource {
             }
 
             allChapters.append(contentsOf: mapped)
-            if items.count < 100 { break }
+            if response.next == nil || items.count < 100 { break }
             page += 1
         }
 
@@ -109,8 +111,8 @@ final class ReMangaSource: MangaSource {
 
     func fetchPageList(_ chapter: SChapter) async throws -> [PageItem] {
         let data = try await get(urlString: "\(apiBase)/titles/chapters/\(chapter.url)/")
-        let response = try JSONDecoder().decode(RMChapterPagesResponse.self, from: data)
-        let rawPages = response.content.flattenedPages
+        let response = try JSONDecoder().decode(RMChapterPagesContent.self, from: data)
+        let rawPages = response.flattenedPages
 
         let headers = [
             "Referer": "\(siteBase)/",
@@ -125,16 +127,16 @@ final class ReMangaSource: MangaSource {
 
     // MARK: - Helpers
 
-    private func fetchCatalog(urlString: String, page: Int) async throws -> MangaPage {
+    private func fetchCatalog(urlString: String) async throws -> MangaPage {
         let data = try await get(urlString: urlString)
         let response = try JSONDecoder().decode(RMCatalogResponse.self, from: data)
 
-        let mangas = response.content.map { item -> SManga in
-            let thumb = resolveImageURL(item.img?.mid ?? item.img?.high ?? item.img?.low)
+        let mangas = response.results.map { item -> SManga in
+            let thumb = resolveImageURL(item.cover?.mid ?? item.cover?.high ?? item.cover?.low)
             return SManga(
                 sourceId: id,
                 url: item.dir,
-                title: item.rusName ?? item.enName ?? item.dir,
+                title: item.mainName ?? item.secondaryName ?? item.dir,
                 author: nil,
                 artist: nil,
                 description: nil,
@@ -144,7 +146,7 @@ final class ReMangaSource: MangaSource {
             )
         }
 
-        let hasNext = response.content.count >= 20
+        let hasNext = response.next != nil || response.results.count >= 20
         return MangaPage(mangas: mangas, hasNextPage: hasNext)
     }
 
@@ -170,24 +172,41 @@ final class ReMangaSource: MangaSource {
     }
 }
 
-// MARK: - ReManga DTOs
+private final class ReMangaSSLDelegate: NSObject, URLSessionDelegate {
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust,
+           challenge.protectionSpace.host.contains("remanga.org") {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
+    }
+}
+
+// MARK: - ReManga v2 DTOs
 
 private struct RMCatalogResponse: Decodable {
-    let content: [RMTitleItem]
+    let next: String?
+    let results: [RMTitleItem]
 }
 
 private struct RMTitleItem: Decodable {
     let dir: String
-    let rusName: String?
-    let enName: String?
-    let img: RMImage?
+    let mainName: String?
+    let secondaryName: String?
+    let cover: RMImage?
     let genres: [RMGenre]?
 
     enum CodingKeys: String, CodingKey {
         case dir
-        case rusName = "rus_name"
-        case enName = "en_name"
-        case img
+        case mainName = "main_name"
+        case secondaryName = "secondary_name"
+        case cover
         case genres
     }
 }
@@ -202,26 +221,22 @@ private struct RMGenre: Decodable {
     let name: String
 }
 
-private struct RMDetailResponse: Decodable {
-    let content: RMDetailContent
-}
-
 private struct RMDetailContent: Decodable {
     let dir: String?
-    let rusName: String?
-    let enName: String?
+    let mainName: String?
+    let secondaryName: String?
     let description: String?
-    let img: RMImage?
+    let cover: RMImage?
     let genres: [RMGenre]?
     let status: RMStatus?
     let branches: [RMBranch]?
 
     enum CodingKeys: String, CodingKey {
         case dir
-        case rusName = "rus_name"
-        case enName = "en_name"
+        case mainName = "main_name"
+        case secondaryName = "secondary_name"
         case description
-        case img
+        case cover
         case genres
         case status
         case branches
@@ -237,7 +252,8 @@ private struct RMBranch: Decodable {
 }
 
 private struct RMChapterListResponse: Decodable {
-    let content: [RMChapterItem]
+    let next: Int?
+    let results: [RMChapterItem]
 }
 
 private struct RMChapterItem: Decodable {
@@ -257,10 +273,6 @@ private struct RMChapterItem: Decodable {
 
 private struct RMPublisher: Decodable {
     let name: String
-}
-
-private struct RMChapterPagesResponse: Decodable {
-    let content: RMChapterPagesContent
 }
 
 private struct RMChapterPagesContent: Decodable {

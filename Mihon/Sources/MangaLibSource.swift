@@ -16,7 +16,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchPopularManga(page: Int) async throws -> MangaPage {
-        try await fetchCatalog(urlString: "\(apiBase)/manga?site_id[]=1&sort_by=rate&page=\(page)")
+        try await fetchCatalog(urlString: "\(apiBase)/manga?site_id[]=1&page=\(page)")
     }
 
     func fetchLatestUpdates(page: Int) async throws -> MangaPage {
@@ -112,10 +112,12 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             let fullUrl: String
             if page.url.hasPrefix("http") {
                 fullUrl = page.url
-            } else if page.url.hasPrefix("/") {
-                fullUrl = "\(imageHost)\(page.url)"
             } else {
-                fullUrl = "\(imageHost)/\(page.url)"
+                var cleanPath = page.url
+                while cleanPath.hasPrefix("/") {
+                    cleanPath.removeFirst()
+                }
+                fullUrl = "\(imageHost)/\(cleanPath)"
             }
             return PageItem(index: index, imageUrl: fullUrl, headers: headers)
         }
@@ -156,7 +158,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             return trimmed
         }
 
-        return "https://img3.mixlib.me"
+        return "https://img2.imglib.info"
     }
 
     private func get(urlString: String) async throws -> Data {
