@@ -22,6 +22,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.mihon.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_GENERATION_MODE: GeneratedFile
         INFOPLIST_KEY_CFBundleDisplayName: Mihon
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
