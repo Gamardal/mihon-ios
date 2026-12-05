@@ -93,9 +93,15 @@ struct MoreView: View {
                             .foregroundStyle(updater.latestRelease != nil ? .green : .secondary)
                     }
 
-                    if let release = updater.latestRelease,
-                       let url = URL(string: release.ipaDownloadUrl ?? release.htmlUrl) {
-                        Link("Скачать \(release.tagName) (.ipa)", destination: url)
+                    if let release = updater.latestRelease {
+                        if let trollURL = release.trollStoreInstallURL {
+                            Link(destination: trollURL) {
+                                Label("Обновить через TrollStore (\(release.tagName))", systemImage: "arrow.down.app.fill")
+                            }
+                        }
+                        if let url = URL(string: release.ipaDownloadUrl ?? release.htmlUrl) {
+                            Link("Скачать \(release.tagName) (.ipa)", destination: url)
+                        }
                     }
 
                     Button {

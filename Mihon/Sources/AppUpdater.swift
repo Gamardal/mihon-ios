@@ -5,6 +5,14 @@ struct AppReleaseInfo: Identifiable {
     let tagName: String
     let htmlUrl: String
     let ipaDownloadUrl: String?
+
+    var trollStoreInstallURL: URL? {
+        let target = ipaDownloadUrl ?? "https://github.com/Gamardal/mihon-ios/releases/latest/download/Mihon-unsigned.ipa"
+        guard let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            return nil
+        }
+        return URL(string: "apple-magnifier://install?url=\(encoded)")
+    }
 }
 
 @MainActor
