@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ipa:
     runs-on: macos-latest
@@ -13,6 +16,13 @@ jobs:
       - name: Checkout repository (SHA-256 compatible)
         run: |
           git clone --depth 1 --branch "${GITHUB_REF_NAME}" "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" .
+
+      - name: Set build version
+        id: ver
+        run: |
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -31,6 +41,8 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
+            MARKETING_VERSION="${{ steps.ver.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -42,6 +54,47 @@ jobs:
           cp -r build/Build/Products/Release-iphoneos/Mihon.app Payload/
           zip -r Mihon-unsigned.ipa Payload
           rm -rf Payload
+
+      - name: Generate AltStore / SideStore source JSON
+        run: |
+          IPA_SIZE=$(stat -f%z Mihon-unsigned.ipa)
+          BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          TAG="v${{ steps.ver.outputs.version }}"
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Mihon-unsigned.ipa"
+          cat > altstore-source.json <<EOF
+          {
+            "name": "Mihon iOS Repo",
+            "identifier": "app.mihon.ios.repo",
+            "apps": [
+              {
+                "name": "Mihon",
+                "bundleIdentifier": "app.mihon.ios",
+                "developerName": "Gamardal",
+                "subtitle": "Manga reader for iOS",
+                "localizedDescription": "Нативный клиент Mihon для iOS 16+ с поддержкой MangaLib, ReManga, Senkuro, MangaDex и JS-плагинов.",
+                "versions": [
+                  {
+                    "version": "${{ steps.ver.outputs.version }}",
+                    "date": "${BUILD_DATE}",
+                    "localizedDescription": "Автоматическая сборка #${{ steps.ver.outputs.build }}",
+                    "downloadURL": "${DOWNLOAD_URL}",
+                    "size": ${IPA_SIZE},
+                    "minOSVersion": "16.0"
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          gh release create "${TAG}" Mihon-unsigned.ipa altstore-source.json \
+            --title "Mihon iOS ${TAG}" \
+            --notes "Автоматическая сборка ${TAG}. Для автообновления в AltStore/SideStore добавьте источник: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore-source.json"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

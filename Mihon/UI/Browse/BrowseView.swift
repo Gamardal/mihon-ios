@@ -5,6 +5,7 @@ struct BrowseView: View {
     @EnvironmentObject private var database: DatabaseStore
 
     @State private var showingPluginEditor = false
+    @State private var showingURLImporter = false
 
     var body: some View {
         NavigationStack {
@@ -63,15 +64,24 @@ struct BrowseView: View {
                     }
 
                     Button {
+                        showingURLImporter = true
+                    } label: {
+                        Label("Установить плагин / репозиторий по URL", systemImage: "link.badge.plus")
+                    }
+
+                    Button {
                         showingPluginEditor = true
                     } label: {
-                        Label("Добавить JS-плагин", systemImage: "plus.circle")
+                        Label("Добавить JS-плагин вручную", systemImage: "plus.circle")
                     }
                 }
             }
             .navigationTitle("Каталог")
             .sheet(isPresented: $showingPluginEditor) {
                 JSPluginEditorView()
+            }
+            .sheet(isPresented: $showingURLImporter) {
+                JSPluginURLImportView()
             }
         }
     }
@@ -284,4 +294,129 @@ struct JSPluginEditorView: View {
             }
         }
     }
+}
+
+struct JSPluginURLImportView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var database: DatabaseStore
+
+    @State private var urlString = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("https://example.com/plugins.json или plugin.js", text: $urlString)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                } header: {
+                    Text("Ссылка на плагин или репозиторий")
+                } footer: {
+                    Text("Поддерживаются прямые ссылки на .js файлы плагинов и .json списки репозиториев.")
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+                            .font(.footnote)
+                    }
+                }
+            }
+            .navigationTitle("Импорт по URL")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await installFromURL() }
+                    } label: {
+                        if isLoading {
+                            ProgressView()
+                        } else {
+                            Text("Установить")
+                        }
+                    }
+                    .disabled(isLoading || urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func installFromURL() async {
+        guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            errorMessage = "Некорректный URL."
+            return
+        }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            if let repoEntries = try? JSONDecoder().decode([JSRepoEntry].self, from: data) {
+                for entry in repoEntries {
+                    guard let scriptURL = URL(string: entry.url) else { continue }
+                    let (scriptData, _) = try await URLSession.shared.data(from: scriptURL)
+                    guard let code = String(data: scriptData, encoding: .utf8) else { continue }
+                    database.addPlugin(InstalledPluginRecord(
+                        pluginId: entry.id,
+                        name: entry.name,
+                        lang: entry.lang ?? "ru",
+                        version: entry.version ?? "1.0.0",
+                        scriptCode: code,
+                        isEnabled: true,
+                        installedAt: Date()
+                    ))
+                }
+            } else if let scriptCode = String(data: data, encoding: .utf8), !scriptCode.isEmpty {
+                let id = extractMeta(key: "@id", from: scriptCode) ?? url.deletingPathExtension().lastPathComponent
+                let name = extractMeta(key: "@name", from: scriptCode) ?? id
+                let lang = extractMeta(key: "@lang", from: scriptCode) ?? "ru"
+                let version = extractMeta(key: "@version", from: scriptCode) ?? "1.0.0"
+
+                database.addPlugin(InstalledPluginRecord(
+                    pluginId: id,
+                    name: name,
+                    lang: lang,
+                    version: version,
+                    scriptCode: scriptCode,
+                    isEnabled: true,
+                    installedAt: Date()
+                ))
+            } else {
+                errorMessage = "Не удалось прочитать файл плагина."
+                return
+            }
+
+            SourceManager.shared.reloadPlugins(from: database)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func extractMeta(key: String, from script: String) -> String? {
+        for line in script.split(separator: "\n").prefix(20) {
+            let str = line.trimmingCharacters(in: .whitespaces)
+            if let range = str.range(of: key) {
+                let value = str[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                if !value.isEmpty { return value }
+            }
+        }
+        return nil
+    }
+}
+
+private struct JSRepoEntry: Decodable {
+    let id: String
+    let name: String
+    let lang: String?
+    let version: String?
+    let url: String
 }

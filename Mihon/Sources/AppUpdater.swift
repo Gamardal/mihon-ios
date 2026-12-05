@@ -1,0 +1,77 @@
+import Foundation
+
+struct AppReleaseInfo: Identifiable {
+    var id: String { tagName }
+    let tagName: String
+    let htmlUrl: String
+    let ipaDownloadUrl: String?
+}
+
+@MainActor
+final class AppUpdater: ObservableObject {
+    static let shared = AppUpdater()
+    static let altStoreSourceURL = "https://github.com/Gamardal/mihon-ios/releases/latest/download/altstore-source.json"
+
+    @Published var isChecking = false
+    @Published var latestRelease: AppReleaseInfo?
+    @Published var statusMessage: String?
+
+    var currentVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+    }
+
+    private init() {}
+
+    func checkForUpdates() async {
+        isChecking = true
+        statusMessage = nil
+        latestRelease = nil
+        defer { isChecking = false }
+
+        guard let url = URL(string: "https://api.github.com/repos/Gamardal/mihon-ios/releases/latest") else { return }
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+
+        do {
+            let (data, _) = try await URLSession.shared.data(for: request)
+            let dto = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
+            let cleanTag = dto.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            let ipaAsset = dto.assets.first(where: { $0.name.hasSuffix(".ipa") })?.browserDownloadUrl
+
+            if cleanTag.compare(currentVersion, options: .numeric) == .orderedDescending {
+                latestRelease = AppReleaseInfo(
+                    tagName: dto.tagName,
+                    htmlUrl: dto.htmlUrl,
+                    ipaDownloadUrl: ipaAsset
+                )
+                statusMessage = "Доступна новая версия: \(dto.tagName)"
+            } else {
+                statusMessage = "Установлена актуальная версия (\(currentVersion))"
+            }
+        } catch {
+            statusMessage = "Не удалось проверить обновления: \(error.localizedDescription)"
+        }
+    }
+}
+
+private struct GHReleaseDTO: Decodable {
+    let tagName: String
+    let htmlUrl: String
+    let assets: [GHAssetDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case tagName = "tag_name"
+        case htmlUrl = "html_url"
+        case assets
+    }
+}
+
+private struct GHAssetDTO: Decodable {
+    let name: String
+    let browserDownloadUrl: String
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case browserDownloadUrl = "browser_download_url"
+    }
+}

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MoreView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var updater = AppUpdater.shared
+    @State private var copiedSourceURL = false
 
     var body: some View {
         NavigationStack {
@@ -68,9 +70,44 @@ struct MoreView: View {
                     }
                 }
 
-                Section("О приложении") {
-                    LabeledContent("Проект", value: "Mihon for iOS (MVP)")
-                    LabeledContent("Версия", value: "0.1.0")
+                Section("О приложении и автообновления") {
+                    LabeledContent("Проект", value: "Mihon for iOS")
+                    LabeledContent("Версия", value: updater.currentVersion)
+
+                    Button {
+                        Task { await updater.checkForUpdates() }
+                    } label: {
+                        HStack {
+                            Label("Проверить обновления", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if updater.isChecking {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(updater.isChecking)
+
+                    if let status = updater.statusMessage {
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(updater.latestRelease != nil ? .green : .secondary)
+                    }
+
+                    if let release = updater.latestRelease,
+                       let url = URL(string: release.ipaDownloadUrl ?? release.htmlUrl) {
+                        Link("Скачать \(release.tagName) (.ipa)", destination: url)
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = AppUpdater.altStoreSourceURL
+                        copiedSourceURL = true
+                    } label: {
+                        Label(
+                            copiedSourceURL ? "Ссылка скопирована!" : "Скопировать источник для AltStore / SideStore",
+                            systemImage: copiedSourceURL ? "checkmark" : "doc.on.doc"
+                        )
+                    }
+
                     Link("Оригинальный Mihon (GitHub)", destination: URL(string: "https://github.com/mihonapp/mihon")!)
                 }
             }
