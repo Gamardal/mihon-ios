@@ -133,6 +133,10 @@ struct SourceCatalogView: View {
                 Task { await reload() }
             }
 
+            if !filter.isDefault || source.id == "hitomi" || source.id == "nhentai" {
+                activeFilterSummaryBar
+            }
+
             if let errorMessage {
                 EmptyStateView(
                     title: "Ошибка загрузки",
@@ -276,6 +280,83 @@ struct SourceCatalogView: View {
             errorMessage = error.localizedDescription
         }
     }
+
+    private var activeFilterSummaryBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                summaryChip(text: "Язык: \(filter.language.rawValue)")
+                if filter.sort != .popular {
+                    summaryChip(text: "Сорт: \(filter.sort.rawValue)")
+                }
+                if filter.status != .all {
+                    summaryChip(text: "Статус: \(filter.status.rawValue)")
+                }
+                if filter.type != .all {
+                    summaryChip(text: "Тип: \(filter.type.rawValue)")
+                }
+                if !filter.include18Plus {
+                    summaryChip(text: "Без 18+")
+                }
+                ForEach(filter.selectedGenreIds.sorted(), id: \.self) { gid in
+                    Button {
+                        filter.selectedGenreIds.remove(gid)
+                        Task { await reload() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(gid)
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+                ForEach(filter.selectedTagIds.sorted(), id: \.self) { tid in
+                    Button {
+                        filter.selectedTagIds.remove(tid)
+                        Task { await reload() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("#\(tid)")
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if !filter.isDefault {
+                    Button("Сбросить") {
+                        filter = CatalogFilter()
+                        mode = .popular
+                        Task { await reload() }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 6)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private func summaryChip(text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color(.secondarySystemFill), in: Capsule())
+            .foregroundStyle(.secondary)
+    }
 }
 
 struct CatalogFilterSheet: View {
@@ -297,6 +378,39 @@ struct CatalogFilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !filter.selectedGenreIds.isEmpty || !filter.selectedTagIds.isEmpty {
+                    Section("Выбранные жанры и теги") {
+                        ForEach(filter.selectedGenreIds.sorted(), id: \.self) { gid in
+                            let title = genres.first(where: { $0.id == gid && !$0.isTag })?.name ?? gid
+                            Button {
+                                filter.selectedGenreIds.remove(gid)
+                            } label: {
+                                HStack {
+                                    Text(title)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        ForEach(filter.selectedTagIds.sorted(), id: \.self) { tid in
+                            let title = genres.first(where: { $0.id == tid && $0.isTag })?.name ?? tid
+                            Button {
+                                filter.selectedTagIds.remove(tid)
+                            } label: {
+                                HStack {
+                                    Text("\(title) (тег)")
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Section("Сортировка") {
                     Picker("Сортировка", selection: $filter.sort) {
                         ForEach(CatalogFilter.SortOption.allCases) { option in

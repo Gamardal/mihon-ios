@@ -45,26 +45,52 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
 
         let langSuffix = hitomiLangSuffix(filter.language)
 
-        if let tagId = filter.selectedGenreIds.first {
-            let candidates = tagId.contains(":")
-                ? [tagId]
-                : [tagId, "female:\(tagId)", "male:\(tagId)"]
+        if !filter.selectedGenreIds.isEmpty {
+            var intersectedIds: [UInt32]?
+            var intersectedSet: Set<UInt32>?
 
-            for candidate in candidates {
-                let encodedTag = candidate.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidate
-                let path = "tag/\(encodedTag)-\(langSuffix).nozomi"
-                if let pageResult = try? await fetchByNozomi(path: path, page: page),
-                   !pageResult.mangas.isEmpty {
-                    if !trimmed.isEmpty {
-                        let filtered = pageResult.mangas.filter {
-                            $0.title.localizedCaseInsensitiveContains(trimmed)
-                        }
-                        return MangaPage(mangas: filtered, hasNextPage: pageResult.hasNextPage)
+            for tagId in filter.selectedGenreIds.sorted() {
+                let candidates = tagId.contains(":")
+                    ? [tagId]
+                    : [tagId, "female:\(tagId)", "male:\(tagId)"]
+
+                var tagIds: [UInt32]?
+                for candidate in candidates {
+                    let encodedTag = candidate.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidate
+                    let path = "tag/\(encodedTag)-\(langSuffix).nozomi"
+                    if let loaded = try? await loadNozomiIds(path: path), !loaded.isEmpty {
+                        tagIds = loaded
+                        break
                     }
-                    return pageResult
+                }
+
+                guard let foundIds = tagIds else {
+                    return MangaPage(mangas: [], hasNextPage: false)
+                }
+
+                if intersectedIds == nil {
+                    intersectedIds = foundIds
+                    intersectedSet = Set(foundIds)
+                } else if let currentSet = intersectedSet {
+                    let newSet = currentSet.intersection(foundIds)
+                    intersectedSet = newSet
+                    intersectedIds = intersectedIds?.filter { newSet.contains($0) }
                 }
             }
-            return MangaPage(mangas: [], hasNextPage: false)
+
+            let finalIds = intersectedIds ?? []
+            let start = max(0, (page - 1) * pageSize)
+            guard start < finalIds.count else {
+                return MangaPage(mangas: [], hasNextPage: false)
+            }
+            let end = min(finalIds.count, start + pageSize)
+            let mangas = await fetchCardsBatch(ids: Array(finalIds[start..<end]))
+
+            if !trimmed.isEmpty {
+                let filtered = mangas.filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+                return MangaPage(mangas: filtered, hasNextPage: end < finalIds.count)
+            }
+            return MangaPage(mangas: mangas, hasNextPage: end < finalIds.count)
         }
 
         if !trimmed.isEmpty {
