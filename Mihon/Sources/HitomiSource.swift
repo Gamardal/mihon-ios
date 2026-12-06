@@ -16,6 +16,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     private var cachedGGTime: Date?
     private var cachedIndexIds: [String: [UInt32]] = [:]
     private var discoveredTags: Set<String> = []
+    private var cachedRemoteAllTags: [CatalogGenre]?
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -172,6 +173,18 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
             CatalogGenre(id: "female:tall girl", name: "Высокие (Ж)")
         ]
 
+        if let cachedRemoteAllTags, !cachedRemoteAllTags.isEmpty {
+            return cachedRemoteAllTags
+        }
+
+        let remoteTags = await fetchAllTagsFromSite()
+        if !remoteTags.isEmpty {
+            let baseIds = Set(baseTags.map(\.id))
+            let merged = baseTags + remoteTags.filter { !baseIds.contains($0.id) }
+            cachedRemoteAllTags = merged
+            return merged
+        }
+
         let knownIds = Set(baseTags.map(\.id))
         let extra = discoveredTags
             .filter { !knownIds.contains($0) }
@@ -187,6 +200,64 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
                 return CatalogGenre(id: tag, name: tag)
             }
         return baseTags + extra
+    }
+
+    private func fetchAllTagsFromSite() async -> [CatalogGenre] {
+        let letters = (97...122).map { String(UnicodeScalar($0)) } + ["123"]
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 4
+        let fastSession = URLSession(configuration: config)
+
+        return await withTaskGroup(of: [CatalogGenre].self) { group in
+            for letter in letters {
+                group.addTask {
+                    guard let url = URL(string: "https://hitomi.la/alltags-\(letter).html") else { return [] }
+                    var req = URLRequest(url: url, timeoutInterval: 4)
+                    req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+                    guard let (data, resp) = try? await fastSession.data(for: req),
+                          let http = resp as? HTTPURLResponse,
+                          (200...299).contains(http.statusCode),
+                          let html = String(data: data, encoding: .utf8) else {
+                        return []
+                    }
+                    return Self.parseAllTagsHTML(html)
+                }
+            }
+
+            var seen = Set<String>()
+            var all: [CatalogGenre] = []
+            for await chunk in group {
+                for item in chunk where !seen.contains(item.id) {
+                    seen.insert(item.id)
+                    all.append(item)
+                }
+            }
+            return all.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    private static func parseAllTagsHTML(_ html: String) -> [CatalogGenre] {
+        let pattern = #"href="/tag/([^"]+)-all\.html"[^>]*>([^<]+)</a>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return []
+        }
+        let ns = html as NSString
+        return regex.matches(in: html, range: NSRange(location: 0, length: ns.length)).compactMap { match in
+            guard match.numberOfRanges >= 3 else { return nil }
+            let encodedTag = ns.substring(with: match.range(at: 1))
+            let rawTag = encodedTag.removingPercentEncoding ?? encodedTag
+            let displayRaw = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if rawTag.hasPrefix("female:") {
+                let clean = displayRaw.replacingOccurrences(of: "♀", with: "").trimmingCharacters(in: .whitespaces)
+                return CatalogGenre(id: rawTag, name: "\(clean) (Ж)")
+            } else if rawTag.hasPrefix("male:") {
+                let clean = displayRaw.replacingOccurrences(of: "♂", with: "").trimmingCharacters(in: .whitespaces)
+                return CatalogGenre(id: rawTag, name: "\(clean) (М)")
+            } else {
+                return CatalogGenre(id: rawTag, name: displayRaw)
+            }
+        }
     }
 
     private func hitomiLangSuffix(_ language: CatalogFilter.LanguageFilter) -> String {
