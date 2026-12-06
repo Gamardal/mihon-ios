@@ -1,0 +1,278 @@
+import Foundation
+import JavaScriptCore
+
+final class HitomiSource: MangaSource, @unchecked Sendable {
+    let id = "hitomi"
+    let name = "Hitomi.la (18+)"
+    let lang = "ru"
+    let isJSPlugin = false
+
+    private let ltnBase = "https://ltn.gold-usergeneratedcontent.net"
+    private let thumbBase = "https://tn.gold-usergeneratedcontent.net"
+    private let pageSize = 20
+    private let session: URLSession
+
+    private var cachedGGScript: String?
+    private var cachedGGTime: Date?
+    private var cachedIndexIds: [String: [UInt32]] = [:]
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    func fetchPopularManga(page: Int) async throws -> MangaPage {
+        try await fetchByNozomi(path: "popular/week-russian.nozomi", page: page)
+    }
+
+    func fetchLatestUpdates(page: Int) async throws -> MangaPage {
+        try await fetchByNozomi(path: "index-russian.nozomi", page: page)
+    }
+
+    func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.allSatisfy(\.isNumber), let gid = UInt32(trimmed) {
+            if let manga = try? await fetchGalleryCard(id: gid) {
+                return MangaPage(mangas: [manga], hasNextPage: false)
+            }
+            return MangaPage(mangas: [], hasNextPage: false)
+        }
+
+        // Поиск по тегу (например, "netorare", "yuri", "milf") или по названию в последних 120 русских галереях
+        let normalizedTag = trimmed.lowercased().replacingOccurrences(of: " ", with: "_")
+        if let tagPage = try? await fetchByNozomi(path: "tag/\(normalizedTag)-russian.nozomi", page: page),
+           !tagPage.mangas.isEmpty {
+            return tagPage
+        }
+
+        let ids = try await loadNozomiIds(path: "index-russian.nozomi")
+        let candidateIds = Array(ids.prefix(120))
+        let cards = await fetchCardsBatch(ids: candidateIds)
+        let filtered = cards.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed) ||
+            $0.genres.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) })
+        }
+        return MangaPage(mangas: filtered, hasNextPage: false)
+    }
+
+    func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
+        guard let gid = UInt32(manga.url) else { return manga }
+        let info = try await fetchGalleryInfo(id: gid)
+        return mapGalleryToManga(info, id: gid)
+    }
+
+    func fetchChapterList(_ manga: SManga) async throws -> [SChapter] {
+        [
+            SChapter(
+                url: manga.url,
+                name: "Галерея #\(manga.url)",
+                chapterNumber: 1,
+                dateUpload: nil,
+                scanlator: "Hitomi.la"
+            )
+        ]
+    }
+
+    func fetchPageList(_ chapter: SChapter) async throws -> [PageItem] {
+        guard let gid = UInt32(chapter.url) else {
+            throw SourceError.invalidURL
+        }
+        let info = try await fetchGalleryInfo(id: gid)
+        let ggScript = try await loadGGScript()
+        let gg = HitomiGGEvaluator(script: ggScript)
+
+        let headers = [
+            "Referer": "https://hitomi.la/",
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15"
+        ]
+
+        return (info.files ?? []).enumerated().compactMap { index, file in
+            guard let hash = file.hash, !hash.isEmpty else { return nil }
+            let imageUrl = gg.webpURL(forHash: hash)
+            return PageItem(
+                index: index,
+                imageUrl: imageUrl,
+                headers: headers,
+                width: file.width,
+                height: file.height
+            )
+        }
+    }
+
+    // MARK: - Private Helpers
+
+    private func fetchByNozomi(path: String, page: Int) async throws -> MangaPage {
+        let ids = try await loadNozomiIds(path: path)
+        let start = max(0, (page - 1) * pageSize)
+        guard start < ids.count else {
+            return MangaPage(mangas: [], hasNextPage: false)
+        }
+        let end = min(ids.count, start + pageSize)
+        let slice = Array(ids[start..<end])
+        let mangas = await fetchCardsBatch(ids: slice)
+        return MangaPage(mangas: mangas, hasNextPage: end < ids.count)
+    }
+
+    private func loadNozomiIds(path: String) async throws -> [UInt32] {
+        if let cached = cachedIndexIds[path], !cached.isEmpty {
+            return cached
+        }
+        let data = try await get(urlString: "\(ltnBase)/\(path)")
+        var ids: [UInt32] = []
+        ids.reserveCapacity(data.count / 4)
+
+        var offset = 0
+        while offset + 4 <= data.count {
+            let b0 = UInt32(data[offset]) << 24
+            let b1 = UInt32(data[offset + 1]) << 16
+            let b2 = UInt32(data[offset + 2]) << 8
+            let b3 = UInt32(data[offset + 3])
+            ids.append(b0 | b1 | b2 | b3)
+            offset += 4
+        }
+        cachedIndexIds[path] = ids
+        return ids
+    }
+
+    private func fetchCardsBatch(ids: [UInt32]) async -> [SManga] {
+        await withTaskGroup(of: (Int, SManga?).self) { group in
+            for (idx, gid) in ids.enumerated() {
+                group.addTask {
+                    let manga = try? await self.fetchGalleryCard(id: gid)
+                    return (idx, manga)
+                }
+            }
+            var ordered: [(Int, SManga)] = []
+            for await (idx, manga) in group {
+                if let manga {
+                    ordered.append((idx, manga))
+                }
+            }
+            return ordered.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    private func fetchGalleryCard(id: UInt32) async throws -> SManga {
+        let info = try await fetchGalleryInfo(id: id)
+        return mapGalleryToManga(info, id: id)
+    }
+
+    private func fetchGalleryInfo(id: UInt32) async throws -> HitomiGalleryInfo {
+        let data = try await get(urlString: "\(ltnBase)/galleries/\(id).js")
+        var text = String(data: data, encoding: .utf8) ?? ""
+        if let range = text.range(of: "var galleryinfo = ") {
+            text.removeSubrange(text.startIndex..<range.upperBound)
+        }
+        if text.hasSuffix(";") {
+            text.removeLast()
+        }
+        guard let jsonData = text.data(using: .utf8) else {
+            throw SourceError.decodingError("Пустой ответ galleryinfo Hitomi")
+        }
+        return try JSONDecoder().decode(HitomiGalleryInfo.self, from: jsonData)
+    }
+
+    private func mapGalleryToManga(_ info: HitomiGalleryInfo, id: UInt32) -> SManga {
+        let title = info.title ?? info.japaneseTitle ?? "Gallery #\(id)"
+        let artists = (info.artists ?? []).compactMap(\.artist).joined(separator: ", ")
+        let tags = (info.tags ?? []).compactMap(\.tag)
+
+        var thumbUrl: String?
+        if let hash = info.files?.first?.hash, hash.count >= 3 {
+            let last1 = String(hash.suffix(1))
+            let prev2 = String(hash.dropLast(1).suffix(2))
+            thumbUrl = "\(thumbBase)/webpbigtn/\(last1)/\(prev2)/\(hash).webp"
+        }
+
+        return SManga(
+            sourceId: self.id,
+            url: "\(id)",
+            title: title,
+            author: artists.isEmpty ? nil : artists,
+            artist: artists.isEmpty ? nil : artists,
+            description: info.japaneseTitle,
+            genres: tags,
+            status: .completed,
+            thumbnailUrl: thumbUrl
+        )
+    }
+
+    private func loadGGScript() async throws -> String {
+        if let cachedGGScript, let cachedGGTime, Date().timeIntervalSince(cachedGGTime) < 600 {
+            return cachedGGScript
+        }
+        let data = try await get(urlString: "\(ltnBase)/gg.js")
+        guard let script = String(data: data, encoding: .utf8), !script.isEmpty else {
+            throw SourceError.decodingError("Не удалось загрузить gg.js Hitomi")
+        }
+        cachedGGScript = script
+        cachedGGTime = Date()
+        return script
+    }
+
+    private func get(urlString: String) async throws -> Data {
+        guard let url = URL(string: urlString) else { throw SourceError.invalidURL }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue("https://hitomi.la/", forHTTPHeaderField: "Referer")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw SourceError.decodingError("HTTP \(http.statusCode) от Hitomi.la")
+        }
+        return data
+    }
+}
+
+private final class HitomiGGEvaluator {
+    private let context: JSContext?
+
+    init(script: String) {
+        let ctx = JSContext()
+        ctx?.evaluateScript("var gg = {};\n" + script)
+        self.context = ctx
+    }
+
+    func webpURL(forHash hash: String) -> String {
+        let js = """
+        (function() {
+            var s = gg.s('\(hash)');
+            var sub = 'w' + (1 + gg.m(parseInt(s, 10)));
+            return 'https://' + sub + '.gold-usergeneratedcontent.net/' + gg.b + s + '/\(hash).webp';
+        })()
+        """
+        if let result = context?.evaluateScript(js)?.toString(), result.hasPrefix("http") {
+            return result
+        }
+        return "https://w1.gold-usergeneratedcontent.net/\(hash).webp"
+    }
+}
+
+// MARK: - Hitomi DTOs
+
+private struct HitomiGalleryInfo: Decodable {
+    let title: String?
+    let japaneseTitle: String?
+    let artists: [HitomiArtist]?
+    let tags: [HitomiTag]?
+    let files: [HitomiFile]?
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case japaneseTitle = "japanese_title"
+        case artists, tags, files
+    }
+}
+
+private struct HitomiArtist: Decodable {
+    let artist: String?
+}
+
+private struct HitomiTag: Decodable {
+    let tag: String?
+}
+
+private struct HitomiFile: Decodable {
+    let hash: String?
+    let width: Int?
+    let height: Int?
+}

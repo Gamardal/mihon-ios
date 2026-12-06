@@ -145,6 +145,15 @@ actor ImageCache {
         if host.contains("mangabuff") {
             return "https://mangabuff.ru/"
         }
+        if host.contains("hitomi") || host.contains("gold-usergeneratedcontent") {
+            return "https://hitomi.la/"
+        }
+        if host.contains("nhentai") {
+            return "https://nhentai.net/"
+        }
+        if host.contains("desu") {
+            return "https://desu.uno/"
+        }
         return nil
     }
 
