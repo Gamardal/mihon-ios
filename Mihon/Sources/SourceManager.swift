@@ -10,6 +10,11 @@ final class SourceManager: ObservableObject {
         MangaLibSource(),
         ReMangaSource(),
         SenkuroSource(),
+        SenkuroSource(
+            id: "senkognito",
+            name: "Senkognito (18+)",
+            endpointURL: "https://api.senkognito.com/graphql"
+        ),
         MangaBuffSource(),
         MangaDexSource(),
         LocalMangaSource()

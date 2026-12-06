@@ -64,10 +64,8 @@ struct MoreView: View {
                     LabeledContent("Скачано глав", value: "\(downloadManager.downloadedChapterKeys.count)")
                     LabeledContent("Занято места", value: downloadManager.totalDownloadedSizeString())
 
-                    if !downloadManager.downloadedChapterKeys.isEmpty {
-                        Button("Удалить все скачанные главы", role: .destructive) {
-                            downloadManager.clearAllDownloads()
-                        }
+                    Button("Удалить все скачанные главы", role: .destructive) {
+                        downloadManager.clearAllDownloads()
                     }
 
                     Button("Очистить кэш обложек", role: .destructive) {

@@ -1,16 +1,24 @@
 import Foundation
 
 final class SenkuroSource: MangaSource, @unchecked Sendable {
-    let id = "senkuro"
-    let name = "Senkuro"
+    let id: String
+    let name: String
     let lang = "ru"
     let isJSPlugin = false
 
-    private let endpoint = URL(string: "https://api.senkuro.com/graphql")!
+    private let endpoint: URL
     private let session: URLSession
     private var endCursors: [Int: String] = [:]
 
-    init(session: URLSession = .shared) {
+    init(
+        id: String = "senkuro",
+        name: String = "Senkuro",
+        endpointURL: String = "https://api.senkuro.com/graphql",
+        session: URLSession = .shared
+    ) {
+        self.id = id
+        self.name = name
+        self.endpoint = URL(string: endpointURL)!
         self.session = session
     }
 

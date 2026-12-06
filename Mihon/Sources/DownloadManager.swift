@@ -234,7 +234,11 @@ final class DownloadManager: ObservableObject {
 
     func clearAllDownloads() {
         try? fileManager.removeItem(at: downloadsRootURL)
+        try? fileManager.createDirectory(at: downloadsRootURL, withIntermediateDirectories: true)
         downloadedChapterKeys.removeAll()
+        progressByChapter.removeAll()
+        statusText = nil
+        lastError = nil
     }
 
     func totalDownloadedSizeString() -> String {
