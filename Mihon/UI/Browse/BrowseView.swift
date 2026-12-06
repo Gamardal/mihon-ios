@@ -357,6 +357,17 @@ struct CatalogFilterSheet: View {
                         TextField("Поиск жанра или тега…", text: $genreSearch)
                             .textInputAutocapitalization(.never)
 
+                        let trimmedSearch = genreSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if !trimmedSearch.isEmpty && !genres.contains(where: { $0.id.lowercased() == trimmedSearch || $0.name.lowercased() == trimmedSearch }) {
+                            Button {
+                                filter.selectedGenreIds.insert(trimmedSearch)
+                                onApply()
+                                dismiss()
+                            } label: {
+                                Label("Искать по тегу «\(trimmedSearch)»", systemImage: "tag.fill")
+                            }
+                        }
+
                         ForEach(filteredGenres) { genre in
                             let isSelected = genre.isTag
                                 ? filter.selectedTagIds.contains(genre.id)

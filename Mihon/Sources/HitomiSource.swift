@@ -15,6 +15,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     private var cachedGGScript: String?
     private var cachedGGTime: Date?
     private var cachedIndexIds: [String: [UInt32]] = [:]
+    private var discoveredTags: Set<String> = []
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -44,26 +45,39 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
         let langSuffix = hitomiLangSuffix(filter.language)
 
         if let tagId = filter.selectedGenreIds.first {
-            let encodedTag = tagId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tagId
-            let path = "tag/\(encodedTag)-\(langSuffix).nozomi"
-            if let pageResult = try? await fetchByNozomi(path: path, page: page) {
-                if !trimmed.isEmpty {
-                    let filtered = pageResult.mangas.filter {
-                        $0.title.localizedCaseInsensitiveContains(trimmed)
+            let candidates = tagId.contains(":")
+                ? [tagId]
+                : [tagId, "female:\(tagId)", "male:\(tagId)"]
+
+            for candidate in candidates {
+                let encodedTag = candidate.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidate
+                let path = "tag/\(encodedTag)-\(langSuffix).nozomi"
+                if let pageResult = try? await fetchByNozomi(path: path, page: page),
+                   !pageResult.mangas.isEmpty {
+                    if !trimmed.isEmpty {
+                        let filtered = pageResult.mangas.filter {
+                            $0.title.localizedCaseInsensitiveContains(trimmed)
+                        }
+                        return MangaPage(mangas: filtered, hasNextPage: pageResult.hasNextPage)
                     }
-                    return MangaPage(mangas: filtered, hasNextPage: pageResult.hasNextPage)
+                    return pageResult
                 }
-                return pageResult
             }
             return MangaPage(mangas: [], hasNextPage: false)
         }
 
         if !trimmed.isEmpty {
             let normalizedTag = trimmed.lowercased()
-            let encodedTag = normalizedTag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalizedTag
-            if let tagPage = try? await fetchByNozomi(path: "tag/\(encodedTag)-\(langSuffix).nozomi", page: page),
-               !tagPage.mangas.isEmpty {
-                return tagPage
+            let candidates = normalizedTag.contains(":")
+                ? [normalizedTag]
+                : [normalizedTag, "female:\(normalizedTag)", "male:\(normalizedTag)"]
+
+            for candidate in candidates {
+                let encodedTag = candidate.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? candidate
+                if let tagPage = try? await fetchByNozomi(path: "tag/\(encodedTag)-\(langSuffix).nozomi", page: page),
+                   !tagPage.mangas.isEmpty {
+                    return tagPage
+                }
             }
 
             let ids = try await loadNozomiIds(path: "index-\(langSuffix).nozomi")
@@ -87,7 +101,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchAvailableGenres() async -> [CatalogGenre] {
-        [
+        let baseTags: [CatalogGenre] = [
             CatalogGenre(id: "full color", name: "Полный цвет (Full Color)"),
             CatalogGenre(id: "uncensored", name: "Без цензуры (Uncensored)"),
             CatalogGenre(id: "mosaic censorship", name: "Мозаичная цензура"),
@@ -98,42 +112,72 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
             CatalogGenre(id: "group", name: "Группа (Group)"),
             CatalogGenre(id: "incest", name: "Инцест (Incest)"),
             CatalogGenre(id: "female:big breasts", name: "Большая грудь (Big Breasts)"),
+            CatalogGenre(id: "female:huge breasts", name: "Огромная грудь (Huge Breasts)"),
+            CatalogGenre(id: "female:small breasts", name: "Маленькая грудь (Small Breasts)"),
             CatalogGenre(id: "female:sole female", name: "Соло Ж (Sole Female)"),
             CatalogGenre(id: "male:sole male", name: "Соло М (Sole Male)"),
             CatalogGenre(id: "female:milf", name: "МИЛФ (MILF)"),
             CatalogGenre(id: "male:dilf", name: "ДИЛФ (DILF)"),
             CatalogGenre(id: "female:netorare", name: "НТР (Netorare)"),
+            CatalogGenre(id: "female:cheating", name: "Измена (Cheating)"),
             CatalogGenre(id: "female:yuri", name: "Юри (Yuri)"),
             CatalogGenre(id: "male:yaoi", name: "Яой (Yaoi)"),
             CatalogGenre(id: "female:futanari", name: "Футанари (Futanari)"),
             CatalogGenre(id: "female:ahegao", name: "Ахегао (Ahegao)"),
             CatalogGenre(id: "female:nakadashi", name: "Накадаши (Nakadashi)"),
             CatalogGenre(id: "female:paizuri", name: "Пайзури (Paizuri)"),
+            CatalogGenre(id: "female:blowjob", name: "Оральный (Blowjob)"),
+            CatalogGenre(id: "female:anal", name: "Анал (Anal)"),
+            CatalogGenre(id: "female:x-ray", name: "Рентген (X-ray)"),
+            CatalogGenre(id: "female:mind break", name: "Слом разума (Mind Break)"),
+            CatalogGenre(id: "female:mind control", name: "Контроль разума (Mind Control)"),
+            CatalogGenre(id: "female:dark skin", name: "Тёмная кожа (Dark Skin)"),
+            CatalogGenre(id: "female:tanlines", name: "Загар (Tanlines)"),
             CatalogGenre(id: "female:gyaru", name: "Гяру (Gyaru)"),
             CatalogGenre(id: "female:glasses", name: "В очках (Glasses)"),
             CatalogGenre(id: "female:swimsuit", name: "Купальник (Swimsuit)"),
             CatalogGenre(id: "female:bikini", name: "Бикини (Bikini)"),
+            CatalogGenre(id: "female:bodysuit", name: "Боди (Bodysuit)"),
             CatalogGenre(id: "female:stockings", name: "Чулки (Stockings)"),
+            CatalogGenre(id: "female:pantyhose", name: "Колготки (Pantyhose)"),
             CatalogGenre(id: "female:lingerie", name: "Нижнее бельё (Lingerie)"),
             CatalogGenre(id: "female:schoolgirl uniform", name: "Школьная форма"),
             CatalogGenre(id: "female:maid", name: "Горничные (Maid)"),
             CatalogGenre(id: "female:nurse", name: "Медсестра (Nurse)"),
+            CatalogGenre(id: "female:office lady", name: "Офисная леди (Office Lady)"),
             CatalogGenre(id: "female:teacher", name: "Учитель (Teacher)"),
             CatalogGenre(id: "female:sister", name: "Сестра (Sister)"),
+            CatalogGenre(id: "female:mother", name: "Мать (Mother)"),
             CatalogGenre(id: "female:twins", name: "Близнецы (Twins)"),
             CatalogGenre(id: "female:elf", name: "Эльфы (Elf)"),
             CatalogGenre(id: "female:demon girl", name: "Демонессы (Demon Girl)"),
             CatalogGenre(id: "female:monster girl", name: "Монстродевушки"),
             CatalogGenre(id: "female:kemonomimi", name: "Звероушки (Kemonomimi)"),
+            CatalogGenre(id: "female:catgirl", name: "Неко (Catgirl)"),
+            CatalogGenre(id: "female:fox girl", name: "Лисички (Fox Girl)"),
             CatalogGenre(id: "female:vampire", name: "Вампиры (Vampire)"),
             CatalogGenre(id: "female:bondage", name: "Бондаж (Bondage)"),
             CatalogGenre(id: "female:collar", name: "Ошейник (Collar)"),
             CatalogGenre(id: "female:femdom", name: "Фемдом (Femdom)"),
             CatalogGenre(id: "female:tentacles", name: "Тентакли (Tentacles)"),
+            CatalogGenre(id: "female:rape", name: "Насилие (Rape)"),
+            CatalogGenre(id: "female:sleeping", name: "Во сне (Sleeping)"),
             CatalogGenre(id: "female:sweating", name: "Пот (Sweating)"),
             CatalogGenre(id: "female:lactation", name: "Лактация (Lactation)"),
-            CatalogGenre(id: "female:pregnant", name: "Беременность (Pregnant)")
+            CatalogGenre(id: "female:pregnant", name: "Беременность (Pregnant)"),
+            CatalogGenre(id: "female:footjob", name: "Футджоб (Footjob)"),
+            CatalogGenre(id: "female:handjob", name: "Хэндджоб (Handjob)"),
+            CatalogGenre(id: "female:tomboy", name: "Томбой (Tomboy)"),
+            CatalogGenre(id: "female:bbw", name: "Пышки (BBW)"),
+            CatalogGenre(id: "female:tall girl", name: "Высокие (Tall Girl)")
         ]
+
+        let knownIds = Set(baseTags.map(\.id))
+        let extra = discoveredTags
+            .filter { !knownIds.contains($0) }
+            .sorted()
+            .map { CatalogGenre(id: $0, name: $0) }
+        return baseTags + extra
     }
 
     private func hitomiLangSuffix(_ language: CatalogFilter.LanguageFilter) -> String {
@@ -266,6 +310,9 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
         let title = info.title ?? info.japaneseTitle ?? "Gallery #\(id)"
         let artists = (info.artists ?? []).compactMap(\.artist).joined(separator: ", ")
         let tags = (info.tags ?? []).compactMap(\.tag)
+        for t in tags {
+            discoveredTags.insert(t)
+        }
 
         var thumbUrl: String?
         if let hash = info.files?.first?.hash, hash.count >= 3 {
