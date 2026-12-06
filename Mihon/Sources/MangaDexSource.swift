@@ -158,6 +158,9 @@ final class MangaDexSource: MangaSource {
         case .completed: items.append(URLQueryItem(name: "status[]", value: "completed"))
         case .hiatus: items.append(URLQueryItem(name: "status[]", value: "hiatus"))
         }
+        for tagId in filter.selectedGenreIds.sorted() {
+            items.append(URLQueryItem(name: "includedTags[]", value: tagId))
+        }
         if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             items.append(URLQueryItem(name: "title", value: query))
         } else {
@@ -171,6 +174,20 @@ final class MangaDexSource: MangaSource {
         let mangas = response.data.map(mapManga)
         let hasNext = offset + response.data.count < response.total
         return MangaPage(mangas: mangas, hasNextPage: hasNext)
+    }
+
+    func fetchAvailableGenres() async -> [CatalogGenre] {
+        guard let url = URL(string: "\(baseURL)/manga/tag"),
+              let (data, _) = try? await session.data(from: url),
+              let resp = try? JSONDecoder().decode(MDListResponse<MDTagWithID>.self, from: data) else {
+            return []
+        }
+        return resp.data.compactMap { item in
+            let name = item.attributes.name["ru"] ?? item.attributes.name["en"]
+            guard let name else { return nil }
+            return CatalogGenre(id: item.id, name: name, isTag: false)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     private func mapManga(_ item: MDMangaData) -> SManga {
@@ -252,6 +269,11 @@ private struct MDMangaAttributes: Decodable {
 }
 
 private struct MDTag: Decodable {
+    let attributes: MDTagAttributes
+}
+
+private struct MDTagWithID: Decodable {
+    let id: String
     let attributes: MDTagAttributes
 }
 

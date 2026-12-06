@@ -65,7 +65,35 @@ final class ReMangaSource: MangaSource, @unchecked Sendable {
         case .manhua: params.append("types=3")
         }
 
+        for gid in filter.selectedGenreIds.sorted() {
+            params.append("genres=\(gid)")
+        }
+
         return try await fetchCatalog(urlString: "\(apiBase)/search/catalog/?\(params.joined(separator: "&"))")
+    }
+
+    func fetchAvailableGenres() async -> [CatalogGenre] {
+        [
+            CatalogGenre(id: "2", name: "Боевик"),
+            CatalogGenre(id: "5", name: "Гарем"),
+            CatalogGenre(id: "7", name: "Детектив"),
+            CatalogGenre(id: "8", name: "Драма"),
+            CatalogGenre(id: "52", name: "Исекай"),
+            CatalogGenre(id: "12", name: "Комедия"),
+            CatalogGenre(id: "15", name: "Мистика"),
+            CatalogGenre(id: "19", name: "Приключения"),
+            CatalogGenre(id: "20", name: "Психология"),
+            CatalogGenre(id: "21", name: "Романтика"),
+            CatalogGenre(id: "23", name: "Сверхъестественное"),
+            CatalogGenre(id: "24", name: "Сёнен"),
+            CatalogGenre(id: "26", name: "Спорт"),
+            CatalogGenre(id: "27", name: "Триллер"),
+            CatalogGenre(id: "28", name: "Ужасы"),
+            CatalogGenre(id: "29", name: "Фантастика"),
+            CatalogGenre(id: "30", name: "Фэнтези"),
+            CatalogGenre(id: "31", name: "Школа"),
+            CatalogGenre(id: "32", name: "Этти")
+        ]
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {

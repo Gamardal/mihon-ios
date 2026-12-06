@@ -10,6 +10,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     private let siteBase = "https://mangalib.me"
     private let session: URLSession
     private var cachedImageServer: String?
+    private var cachedGenres: [CatalogGenre]?
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -67,7 +68,34 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             params.append("caution[]=2")
         }
 
+        for gid in filter.selectedGenreIds.sorted() {
+            params.append("genres[]=\(gid)")
+        }
+        for tid in filter.selectedTagIds.sorted() {
+            params.append("tags[]=\(tid)")
+        }
+
         return try await fetchCatalog(urlString: "\(apiBase)/manga?\(params.joined(separator: "&"))")
+    }
+
+    func fetchAvailableGenres() async -> [CatalogGenre] {
+        if let cachedGenres { return cachedGenres }
+        guard let data = try? await get(urlString: "\(apiBase)/constants?fields[]=genres&fields[]=tags"),
+              let parsed = try? JSONDecoder().decode(MLGenreConstantsResponse.self, from: data) else {
+            return []
+        }
+
+        let genres = (parsed.data.genres ?? [])
+            .filter { $0.siteIds?.contains(1) ?? true }
+            .map { CatalogGenre(id: "\($0.id)", name: $0.name, isTag: false) }
+
+        let tags = (parsed.data.tags ?? [])
+            .filter { $0.siteIds?.contains(1) ?? true }
+            .map { CatalogGenre(id: "\($0.id)", name: $0.name, isTag: true) }
+
+        let combined = genres + tags
+        cachedGenres = combined
+        return combined
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
@@ -536,4 +564,24 @@ private struct MLBookmarkItem: Decodable {
     let status: Int?
     let progress: FlexibleString?
     let media: MLCatalogItem?
+}
+
+private struct MLGenreConstantsResponse: Decodable {
+    let data: MLGenreConstantsData
+}
+
+private struct MLGenreConstantsData: Decodable {
+    let genres: [MLGenreConstantItem]?
+    let tags: [MLGenreConstantItem]?
+}
+
+private struct MLGenreConstantItem: Decodable {
+    let id: Int
+    let name: String
+    let siteIds: [Int]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case siteIds = "site_ids"
+    }
 }

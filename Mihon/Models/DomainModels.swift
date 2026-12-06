@@ -119,6 +119,12 @@ struct SourceInfo: Identifiable, Hashable, Sendable {
     let isJSPlugin: Bool
 }
 
+struct CatalogGenre: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    var isTag: Bool = false
+}
+
 struct CatalogFilter: Sendable, Equatable {
     enum SortOption: String, CaseIterable, Identifiable, Sendable {
         case popular = "Популярное"
@@ -147,8 +153,15 @@ struct CatalogFilter: Sendable, Equatable {
     var status: StatusFilter = .all
     var type: TypeFilter = .all
     var include18Plus: Bool = true
+    var selectedGenreIds: Set<String> = []
+    var selectedTagIds: Set<String> = []
 
     var isDefault: Bool {
-        status == .all && type == .all && include18Plus && sort == .popular
+        status == .all &&
+        type == .all &&
+        include18Plus &&
+        sort == .popular &&
+        selectedGenreIds.isEmpty &&
+        selectedTagIds.isEmpty
     }
 }

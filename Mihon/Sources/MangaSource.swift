@@ -36,11 +36,16 @@ protocol MangaSource: Sendable {
     func fetchChapterList(_ manga: SManga) async throws -> [SChapter]
     func fetchPageList(_ chapter: SChapter) async throws -> [PageItem]
     func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage
+    func fetchAvailableGenres() async -> [CatalogGenre]
 }
 
 extension MangaSource {
     var info: SourceInfo {
         SourceInfo(id: id, name: name, lang: lang, isJSPlugin: isJSPlugin)
+    }
+
+    func fetchAvailableGenres() async -> [CatalogGenre] {
+        []
     }
 
     func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {

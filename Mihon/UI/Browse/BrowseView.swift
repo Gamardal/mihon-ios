@@ -199,7 +199,7 @@ struct SourceCatalogView: View {
             }
         }
         .sheet(isPresented: $showingFilterSheet) {
-            CatalogFilterSheet(filter: $filter) {
+            CatalogFilterSheet(source: source, filter: $filter) {
                 mode = (filter.sort == .latest) ? .latest : .popular
                 Task { await reload() }
             }
@@ -257,9 +257,20 @@ struct SourceCatalogView: View {
 }
 
 struct CatalogFilterSheet: View {
+    let source: any MangaSource
     @Environment(\.dismiss) private var dismiss
     @Binding var filter: CatalogFilter
     let onApply: () -> Void
+
+    @State private var genres: [CatalogGenre] = []
+    @State private var genreSearch = ""
+    @State private var isLoadingGenres = false
+
+    private var filteredGenres: [CatalogGenre] {
+        let trimmed = genreSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return genres }
+        return genres.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -292,6 +303,60 @@ struct CatalogFilterSheet: View {
                     Toggle("Показывать 18+ (если поддерживается)", isOn: $filter.include18Plus)
                 }
 
+                if isLoadingGenres {
+                    Section("Жанры и теги") {
+                        HStack {
+                            ProgressView()
+                                .padding(.trailing, 8)
+                            Text("Загрузка жанров…")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if !genres.isEmpty {
+                    let selectedCount = filter.selectedGenreIds.count + filter.selectedTagIds.count
+                    Section("Жанры и теги (\(selectedCount) выбрано)") {
+                        TextField("Поиск жанра или тега…", text: $genreSearch)
+                            .textInputAutocapitalization(.never)
+
+                        ForEach(filteredGenres) { genre in
+                            let isSelected = genre.isTag
+                                ? filter.selectedTagIds.contains(genre.id)
+                                : filter.selectedGenreIds.contains(genre.id)
+
+                            Button {
+                                if genre.isTag {
+                                    if isSelected {
+                                        filter.selectedTagIds.remove(genre.id)
+                                    } else {
+                                        filter.selectedTagIds.insert(genre.id)
+                                    }
+                                } else {
+                                    if isSelected {
+                                        filter.selectedGenreIds.remove(genre.id)
+                                    } else {
+                                        filter.selectedGenreIds.insert(genre.id)
+                                    }
+                                }
+                            } label: {
+                                HStack {
+                                    Text(genre.name)
+                                        .foregroundStyle(.primary)
+                                    if genre.isTag {
+                                        Text("тег")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Section {
                     Button("Сбросить фильтры", role: .destructive) {
                         filter = CatalogFilter()
@@ -310,6 +375,11 @@ struct CatalogFilterSheet: View {
                         dismiss()
                     }
                 }
+            }
+            .task {
+                isLoadingGenres = true
+                genres = await source.fetchAvailableGenres()
+                isLoadingGenres = false
             }
         }
     }
