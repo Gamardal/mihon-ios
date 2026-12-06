@@ -191,13 +191,12 @@ struct SourceCatalogView: View {
         .navigationTitle(source.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if source.id == "senkognito" || source.id == "seimanga" || source.id == "selfmanga" {
+            if source.id == "seimanga" || source.id == "selfmanga" {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showingWebLogin = true
                     } label: {
-                        let hasToken = !(UserDefaults.standard.string(forKey: "senkognito_token") ?? "").isEmpty
-                        Image(systemName: (source.id == "senkognito" && hasToken) ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                        Image(systemName: "person.crop.circle")
                     }
                 }
             }
@@ -211,23 +210,13 @@ struct SourceCatalogView: View {
             }
         }
         .sheet(isPresented: $showingWebLogin) {
-            let loginURL: URL = {
-                if source.id == "seimanga" { return URL(string: "https://1.seimanga.me/")! }
-                if source.id == "selfmanga" { return URL(string: "https://1.selfmanga.live/")! }
-                return URL(string: "https://ne.senkognito.com/")!
-            }()
+            let loginURL = source.id == "seimanga"
+                ? URL(string: "https://1.seimanga.me/")!
+                : URL(string: "https://1.selfmanga.live/")!
             WebLoginView(
                 title: "Вход в \(source.name)",
                 url: loginURL
-            ) { token, cookieHeader in
-                if source.id == "senkognito" {
-                    if let token, !token.isEmpty {
-                        UserDefaults.standard.set(token, forKey: "senkognito_token")
-                    }
-                    if let cookieHeader, !cookieHeader.isEmpty {
-                        UserDefaults.standard.set(cookieHeader, forKey: "senkognito_cookie")
-                    }
-                }
+            ) { _, _ in
                 Task { await reload() }
             }
         }

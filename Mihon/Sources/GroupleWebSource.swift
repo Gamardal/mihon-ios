@@ -26,11 +26,40 @@ final class GroupleWebSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
-            throw SourceError.invalidURL
+        guard page == 1 else { return MangaPage(mangas: [], hasNextPage: false) }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "\(baseURL)/search/suggestion?query=\(encoded)") else {
+            return MangaPage(mangas: [], hasNextPage: false)
         }
-        let offset = max(0, (page - 1) * 50)
-        return try await fetchCatalog(urlString: "\(baseURL)/search?q=\(encoded)&offset=\(offset)")
+
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        request.setValue("\(baseURL)/", forHTTPHeaderField: "Referer")
+
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let resp = try JSONDecoder().decode(GroupleSuggestionResponse.self, from: data)
+
+        let mangas = (resp.suggestions ?? []).compactMap { item -> SManga? in
+            guard item.elementId?.type == "MANGA",
+                  let slug = item.elementId?.linkName, !slug.isEmpty else {
+                return nil
+            }
+            return SManga(
+                sourceId: id,
+                url: slug,
+                title: item.value ?? slug,
+                author: nil,
+                artist: nil,
+                description: item.additional,
+                genres: [],
+                status: .unknown,
+                thumbnailUrl: resolveURL(item.thumbnail)
+            )
+        }
+        return MangaPage(mangas: mangas, hasNextPage: false)
     }
 
     func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
@@ -302,4 +331,20 @@ private final class GroupleWebRunner: NSObject, WKNavigationDelegate {
         finishContinuation?.resume(throwing: error)
         finishContinuation = nil
     }
+}
+
+private struct GroupleSuggestionResponse: Decodable {
+    let suggestions: [GroupleSuggestionItem]?
+}
+
+private struct GroupleSuggestionItem: Decodable {
+    let value: String?
+    let thumbnail: String?
+    let additional: String?
+    let elementId: GroupleElementId?
+}
+
+private struct GroupleElementId: Decodable {
+    let type: String?
+    let linkName: String?
 }
