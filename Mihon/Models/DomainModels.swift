@@ -118,3 +118,37 @@ struct SourceInfo: Identifiable, Hashable, Sendable {
     let lang: String
     let isJSPlugin: Bool
 }
+
+struct CatalogFilter: Sendable, Equatable {
+    enum SortOption: String, CaseIterable, Identifiable, Sendable {
+        case popular = "Популярное"
+        case latest = "Новые главы"
+        case rating = "По рейтингу"
+        var id: String { rawValue }
+    }
+
+    enum StatusFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "Все"
+        case ongoing = "Онгоинг"
+        case completed = "Завершена"
+        case hiatus = "На паузе"
+        var id: String { rawValue }
+    }
+
+    enum TypeFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "Все типы"
+        case manga = "Манга"
+        case manhwa = "Манхва"
+        case manhua = "Маньхуа"
+        var id: String { rawValue }
+    }
+
+    var sort: SortOption = .popular
+    var status: StatusFilter = .all
+    var type: TypeFilter = .all
+    var include18Plus: Bool = true
+
+    var isDefault: Bool {
+        status == .all && type == .all && include18Plus && sort == .popular
+    }
+}

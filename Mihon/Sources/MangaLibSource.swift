@@ -30,6 +30,46 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
         return try await fetchCatalog(urlString: "\(apiBase)/manga?site_id[]=1&q=\(encoded)&page=\(page)")
     }
 
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
+        var params: [String] = ["site_id[]=1", "page=\(page)"]
+
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty,
+           let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            params.append("q=\(encoded)")
+        }
+
+        switch filter.sort {
+        case .popular:
+            break
+        case .latest:
+            params.append("sort_by=last_chapter_at")
+        case .rating:
+            params.append("sort_by=rate_avg")
+        }
+
+        switch filter.status {
+        case .all: break
+        case .ongoing: params.append("status[]=1")
+        case .completed: params.append("status[]=2")
+        case .hiatus: params.append("status[]=3")
+        }
+
+        switch filter.type {
+        case .all: break
+        case .manga: params.append("types[]=1")
+        case .manhwa: params.append("types[]=5")
+        case .manhua: params.append("types[]=6")
+        }
+
+        if !filter.include18Plus {
+            params.append("caution[]=1")
+            params.append("caution[]=2")
+        }
+
+        return try await fetchCatalog(urlString: "\(apiBase)/manga?\(params.joined(separator: "&"))")
+    }
+
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
         let slug = manga.url.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? manga.url
         let fields = [

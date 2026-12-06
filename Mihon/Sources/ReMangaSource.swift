@@ -35,6 +35,39 @@ final class ReMangaSource: MangaSource, @unchecked Sendable {
         return try await fetchCatalog(urlString: urlString)
     }
 
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return try await fetchSearchManga(page: page, query: trimmed)
+        }
+
+        var params: [String] = ["page=\(page)", "count=20"]
+        switch filter.sort {
+        case .popular:
+            params.append("ordering=-votes")
+        case .latest:
+            params.append("ordering=-chapter_date")
+        case .rating:
+            params.append("ordering=-rating")
+        }
+
+        switch filter.status {
+        case .all: break
+        case .ongoing: params.append("status=1")
+        case .completed: params.append("status=0")
+        case .hiatus: params.append("status=2")
+        }
+
+        switch filter.type {
+        case .all: break
+        case .manga: params.append("types=1")
+        case .manhwa: params.append("types=2")
+        case .manhua: params.append("types=3")
+        }
+
+        return try await fetchCatalog(urlString: "\(apiBase)/search/catalog/?\(params.joined(separator: "&"))")
+    }
+
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
         let data = try await get(urlString: "\(apiBase)/titles/\(manga.url)/")
         let d = try JSONDecoder().decode(RMDetailContent.self, from: data)

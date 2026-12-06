@@ -35,10 +35,24 @@ protocol MangaSource: Sendable {
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga
     func fetchChapterList(_ manga: SManga) async throws -> [SChapter]
     func fetchPageList(_ chapter: SChapter) async throws -> [PageItem]
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage
 }
 
 extension MangaSource {
     var info: SourceInfo {
         SourceInfo(id: id, name: name, lang: lang, isJSPlugin: isJSPlugin)
+    }
+
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return try await fetchSearchManga(page: page, query: trimmed)
+        }
+        switch filter.sort {
+        case .popular, .rating:
+            return try await fetchPopularManga(page: page)
+        case .latest:
+            return try await fetchLatestUpdates(page: page)
+        }
     }
 }

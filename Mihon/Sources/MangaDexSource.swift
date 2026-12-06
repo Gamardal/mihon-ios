@@ -26,6 +26,21 @@ final class MangaDexSource: MangaSource {
         try await fetchMangaList(page: page, query: query, orderBy: "relevance")
     }
 
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let orderBy: String
+        if !trimmed.isEmpty {
+            orderBy = "relevance"
+        } else {
+            switch filter.sort {
+            case .popular: orderBy = "followedCount"
+            case .latest: orderBy = "latestUploadedChapter"
+            case .rating: orderBy = "rating"
+            }
+        }
+        return try await fetchMangaList(page: page, query: trimmed.isEmpty ? nil : trimmed, orderBy: orderBy, filter: filter)
+    }
+
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
         guard var components = URLComponents(string: "\(baseURL)/manga/\(manga.url)") else {
             throw SourceError.invalidURL
@@ -118,7 +133,7 @@ final class MangaDexSource: MangaSource {
 
     // MARK: - Private Helpers
 
-    private func fetchMangaList(page: Int, query: String?, orderBy: String) async throws -> MangaPage {
+    private func fetchMangaList(page: Int, query: String?, orderBy: String, filter: CatalogFilter = CatalogFilter()) async throws -> MangaPage {
         let offset = max(0, (page - 1) * pageSize)
         guard var components = URLComponents(string: "\(baseURL)/manga") else {
             throw SourceError.invalidURL
@@ -131,10 +146,18 @@ final class MangaDexSource: MangaSource {
             URLQueryItem(name: "includes[]", value: "artist"),
             URLQueryItem(name: "contentRating[]", value: "safe"),
             URLQueryItem(name: "contentRating[]", value: "suggestive"),
-            URLQueryItem(name: "contentRating[]", value: "erotica"),
-            URLQueryItem(name: "contentRating[]", value: "pornographic"),
             URLQueryItem(name: "order[\(orderBy)]", value: "desc")
         ]
+        if filter.include18Plus {
+            items.append(URLQueryItem(name: "contentRating[]", value: "erotica"))
+            items.append(URLQueryItem(name: "contentRating[]", value: "pornographic"))
+        }
+        switch filter.status {
+        case .all: break
+        case .ongoing: items.append(URLQueryItem(name: "status[]", value: "ongoing"))
+        case .completed: items.append(URLQueryItem(name: "status[]", value: "completed"))
+        case .hiatus: items.append(URLQueryItem(name: "status[]", value: "hiatus"))
+        }
         if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             items.append(URLQueryItem(name: "title", value: query))
         } else {

@@ -102,6 +102,8 @@ struct SourceCatalogView: View {
     }
 
     @State private var mode: BrowseMode = .popular
+    @State private var filter = CatalogFilter()
+    @State private var showingFilterSheet = false
     @State private var searchQuery = ""
     @State private var mangas: [SManga] = []
     @State private var currentPage = 1
@@ -125,7 +127,8 @@ struct SourceCatalogView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             .padding(.vertical, 8)
-            .onChange(of: mode) { _ in
+            .onChange(of: mode) { newMode in
+                filter.sort = (newMode == .popular) ? .popular : .latest
                 Task { await reload() }
             }
 
@@ -186,6 +189,21 @@ struct SourceCatalogView: View {
         }
         .navigationTitle(source.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    showingFilterSheet = true
+                } label: {
+                    Image(systemName: filter.isDefault ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                }
+            }
+        }
+        .sheet(isPresented: $showingFilterSheet) {
+            CatalogFilterSheet(filter: $filter) {
+                mode = (filter.sort == .latest) ? .latest : .popular
+                Task { await reload() }
+            }
+        }
         .searchable(text: $searchQuery, prompt: "Поиск в \(source.name)")
         .onSubmit(of: .search) {
             Task { await reload() }
@@ -219,15 +237,11 @@ struct SourceCatalogView: View {
         defer { isLoading = false }
 
         do {
-            let result: MangaPage
-            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                result = try await source.fetchSearchManga(page: page, query: trimmed)
-            } else if mode == .popular {
-                result = try await source.fetchPopularManga(page: page)
-            } else {
-                result = try await source.fetchLatestUpdates(page: page)
-            }
+            let result = try await source.fetchFilteredManga(
+                page: page,
+                query: searchQuery,
+                filter: filter
+            )
 
             if append {
                 mangas.append(contentsOf: result.mangas)
@@ -238,6 +252,65 @@ struct SourceCatalogView: View {
             hasNextPage = result.hasNextPage
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct CatalogFilterSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var filter: CatalogFilter
+    let onApply: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Сортировка") {
+                    Picker("Сортировка", selection: $filter.sort) {
+                        ForEach(CatalogFilter.SortOption.allCases) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+
+                Section("Статус и тип") {
+                    Picker("Статус", selection: $filter.status) {
+                        ForEach(CatalogFilter.StatusFilter.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+
+                    Picker("Тип", selection: $filter.type) {
+                        ForEach(CatalogFilter.TypeFilter.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                }
+
+                Section("Контент") {
+                    Toggle("Показывать 18+ (если поддерживается)", isOn: $filter.include18Plus)
+                }
+
+                Section {
+                    Button("Сбросить фильтры", role: .destructive) {
+                        filter = CatalogFilter()
+                    }
+                }
+            }
+            .navigationTitle("Фильтры")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Применить") {
+                        onApply()
+                        dismiss()
+                    }
+                }
+            }
         }
     }
 }
