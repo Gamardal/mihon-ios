@@ -27,6 +27,18 @@ struct MangaDetailView: View {
                 }
             }
 
+            if let statusText = downloadManager.statusText {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(statusText)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             if let dlError = downloadManager.lastError {
                 Section {
                     Text(dlError)
@@ -151,43 +163,43 @@ struct MangaDetailView: View {
         .navigationTitle(manga?.title ?? sManga.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                HStack(spacing: 12) {
-                    if let manga, !chapters.isEmpty {
-                        Menu {
-                            Button {
-                                let unread = chapters.filter { !$0.isRead }.reversed()
-                                Task {
-                                    await downloadManager.downloadChapters(manga: manga, chapters: Array(unread))
-                                }
-                            } label: {
-                                Label("Скачать все непрочитанные", systemImage: "icloud.and.arrow.down")
-                            }
-
-                            Button {
-                                let next5 = Array(chapters.filter { !$0.isRead }.reversed().prefix(5))
-                                Task {
-                                    await downloadManager.downloadChapters(manga: manga, chapters: next5)
-                                }
-                            } label: {
-                                Label("Скачать следующие 5 глав", systemImage: "5.circle")
+            if let manga, !chapters.isEmpty {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Menu {
+                        Button {
+                            let unread = chapters.filter { !$0.isRead }.reversed()
+                            Task {
+                                await downloadManager.downloadChapters(manga: manga, chapters: Array(unread))
                             }
                         } label: {
-                            Image(systemName: "icloud.and.arrow.down")
+                            Label("Скачать все непрочитанные", systemImage: "icloud.and.arrow.down")
                         }
-                    }
 
-                    Button {
-                        Task { await refreshFromSource() }
-                    } label: {
-                        if isLoading {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "arrow.clockwise")
+                        Button {
+                            let next5 = Array(chapters.filter { !$0.isRead }.reversed().prefix(5))
+                            Task {
+                                await downloadManager.downloadChapters(manga: manga, chapters: next5)
+                            }
+                        } label: {
+                            Label("Скачать следующие 5 глав", systemImage: "5.circle")
                         }
+                    } label: {
+                        Image(systemName: "icloud.and.arrow.down")
                     }
-                    .disabled(isLoading)
                 }
+            }
+
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    Task { await refreshFromSource() }
+                } label: {
+                    if isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(isLoading)
             }
         }
         .fullScreenCover(item: $activeChapterToRead) { chapter in

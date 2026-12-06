@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 @MainActor
 final class DownloadManager: ObservableObject {
@@ -8,11 +9,13 @@ final class DownloadManager: ObservableObject {
     @Published private(set) var activeDownloads: Set<String> = []
     @Published private(set) var progressByChapter: [String: Double] = [:]
     @Published private(set) var downloadedChapterKeys: Set<String> = []
+    @Published private(set) var statusText: String?
     @Published var lastError: String?
 
     private let fileManager = FileManager.default
     private let session: URLSession
     private let sslDelegate = DownloadSSLDelegate()
+    private let allowedExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif"]
 
     private var downloadsRootURL: URL {
         let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -54,7 +57,7 @@ final class DownloadManager: ObservableObject {
         }
 
         let imageFiles = files
-            .filter { ["jpg", "jpeg", "png", "webp", "gif"].contains($0.pathExtension.lowercased()) }
+            .filter { allowedExtensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
         guard !imageFiles.isEmpty else { return nil }
@@ -74,9 +77,13 @@ final class DownloadManager: ObservableObject {
         activeDownloads.insert(key)
         progressByChapter[key] = 0
         lastError = nil
+        statusText = "Подготовка: \(chapter.name)…"
         defer {
             activeDownloads.remove(key)
             progressByChapter.removeValue(forKey: key)
+            if activeDownloads.isEmpty {
+                statusText = nil
+            }
         }
 
         do {
@@ -103,58 +110,97 @@ final class DownloadManager: ObservableObject {
             try? key.data(using: .utf8)?.write(to: markerFile)
 
             let total = pages.count
-            var completedCount = 0
+            var savedCount = 0
+            var firstPageError: String?
 
-            // Скачиваем параллельно батчами по 4 страницы для высокой скорости
             let batchSize = 4
             var offset = 0
             while offset < total {
                 let end = min(offset + batchSize, total)
                 let slice = Array(pages[offset..<end])
 
-                try await withThrowingTaskGroup(of: (Int, Data, String).self) { group in
+                await withTaskGroup(of: (Int, Result<(Data, String), Error>).self) { group in
                     for page in slice {
                         group.addTask {
-                            let resolvedURL = URL(string: page.imageUrl)
-                                ?? page.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
-                            guard let url = resolvedURL else {
-                                throw SourceError.decodingError("Некорректный URL страницы: \(page.imageUrl)")
+                            do {
+                                let (data, ext) = try await self.fetchPageData(page: page)
+                                return (page.index, .success((data, ext)))
+                            } catch {
+                                return (page.index, .failure(error))
                             }
-                            let data: Data
-                            if url.isFileURL {
-                                data = try Data(contentsOf: url)
-                            } else {
-                                var request = URLRequest(url: url, timeoutInterval: 30)
-                                page.headers.forEach { k, v in request.setValue(v, forHTTPHeaderField: k) }
-                                let (fetched, response) = try await self.session.data(for: request)
-                                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                                    throw SourceError.decodingError("HTTP \(http.statusCode) на стр. \(page.index + 1)")
-                                }
-                                data = fetched
-                            }
-                            let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension
-                            return (page.index, data, ext)
                         }
                     }
 
-                    for try await (index, data, ext) in group {
-                        let fileName = String(format: "%04d.%@", index, ext)
-                        let destURL = dir.appendingPathComponent(fileName)
-                        try data.write(to: destURL, options: .atomic)
-                        completedCount += 1
-                        progressByChapter[key] = Double(completedCount) / Double(total)
+                    for await (index, result) in group {
+                        switch result {
+                        case .success(let (data, ext)):
+                            let fileName = String(format: "%04d.%@", index, ext)
+                            let destURL = dir.appendingPathComponent(fileName)
+                            if (try? data.write(to: destURL, options: .atomic)) != nil {
+                                savedCount += 1
+                            }
+                        case .failure(let error):
+                            if firstPageError == nil {
+                                firstPageError = error.localizedDescription
+                            }
+                        }
+                        progressByChapter[key] = Double(savedCount) / Double(total)
+                        statusText = "\(chapter.name): \(savedCount) / \(total) стр."
                     }
                 }
 
                 offset = end
             }
 
-            downloadedChapterKeys.insert(key)
+            if savedCount > 0 {
+                downloadedChapterKeys.insert(key)
+            } else {
+                try? fileManager.removeItem(at: dir)
+                lastError = "Не удалось скачать «\(chapter.name)»: \(firstPageError ?? "неизвестная ошибка")"
+            }
         } catch {
             lastError = "Ошибка скачивания «\(chapter.name)»: \(error.localizedDescription)"
             let dir = chapterDirectoryURL(mangaKey: manga.uniqueKey, chapterKey: key)
             try? fileManager.removeItem(at: dir)
         }
+    }
+
+    private func fetchPageData(page: PageItem) async throws -> (Data, String) {
+        let resolvedURL = URL(string: page.imageUrl)
+            ?? page.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
+        guard let url = resolvedURL else {
+            throw SourceError.decodingError("Некорректный URL страницы: \(page.imageUrl)")
+        }
+
+        let rawExt = url.pathExtension.lowercased()
+        let ext = allowedExtensions.contains(rawExt) ? rawExt : "jpg"
+
+        if url.isFileURL {
+            let data = try Data(contentsOf: url)
+            return (data, ext)
+        }
+
+        var lastErr: Error = SourceError.invalidURL
+        for attempt in 0..<2 {
+            do {
+                var request = URLRequest(url: url, timeoutInterval: 30)
+                page.headers.forEach { k, v in request.setValue(v, forHTTPHeaderField: k) }
+                let (data, response) = try await self.session.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw SourceError.decodingError("HTTP \(http.statusCode) на стр. \(page.index + 1)")
+                }
+                guard UIImage(data: data) != nil else {
+                    throw SourceError.decodingError("Ответ сервера не является картинкой (стр. \(page.index + 1))")
+                }
+                return (data, ext)
+            } catch {
+                lastErr = error
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                }
+            }
+        }
+        throw lastErr
     }
 
     func downloadChapters(manga: MangaRecord, chapters: [ChapterRecord]) async {
