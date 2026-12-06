@@ -36,6 +36,7 @@ targets:
       path: Mihon/Info.plist
       properties:
         CFBundleDisplayName: Mihon
+        CFBundleIconName: AppIcon
         UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
