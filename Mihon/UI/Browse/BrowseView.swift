@@ -297,6 +297,12 @@ struct CatalogFilterSheet: View {
                             Text(item.rawValue).tag(item)
                         }
                     }
+
+                    Picker("Язык", selection: $filter.language) {
+                        ForEach(CatalogFilter.LanguageFilter.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
                 }
 
                 Section("Контент") {

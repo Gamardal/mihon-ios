@@ -9,6 +9,7 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
     private let endpoint: URL
     private let session: URLSession
     private var endCursors: [Int: String] = [:]
+    private var cachedGenres: [CatalogGenre]?
 
     init(
         id: String = "senkuro",
@@ -32,6 +33,41 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
         try await fetchMangas(page: page, search: query)
+    }
+
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
+        try await fetchMangas(
+            page: page,
+            search: query,
+            labels: Array(filter.selectedGenreIds)
+        )
+    }
+
+    func fetchAvailableGenres() async -> [CatalogGenre] {
+        if let cachedGenres { return cachedGenres }
+        let query = """
+        {
+          labels(first: 100) {
+            edges {
+              node {
+                slug
+                titles { lang content }
+              }
+            }
+          }
+        }
+        """
+        guard let data = try? await executeGraphQL(query: query, variables: [:]),
+              let resp = try? JSONDecoder().decode(SKLabelsResponse.self, from: data) else {
+            return []
+        }
+        let result = (resp.data?.labels?.edges ?? []).compactMap { edge -> CatalogGenre? in
+            guard let name = pickRussianTitle(edge.node.titles) else { return nil }
+            return CatalogGenre(id: edge.node.slug, name: name)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        cachedGenres = result
+        return result
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
@@ -169,10 +205,10 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private func fetchMangas(page: Int, search: String?) async throws -> MangaPage {
+    private func fetchMangas(page: Int, search: String?, labels: [String] = []) async throws -> MangaPage {
         let query = """
-        query($first: Int!, $after: String, $search: String) {
-          mangas(first: $first, after: $after, search: $search) {
+        query($first: Int!, $after: String, $search: String, $label: LabelFilter) {
+          mangas(first: $first, after: $after, search: $search, label: $label) {
             edges {
               node {
                 slug
@@ -193,6 +229,9 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
         }
         if let search, !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             vars["search"] = search
+        }
+        if !labels.isEmpty {
+            vars["label"] = ["include": labels]
         }
 
         let data = try await executeGraphQL(query: query, variables: vars)
@@ -367,4 +406,25 @@ private struct SKPagesNode: Decodable {
 
 private struct SKPageItem: Decodable {
     let image: SKImageContainer?
+}
+
+private struct SKLabelsResponse: Decodable {
+    let data: SKLabelsData?
+}
+
+private struct SKLabelsData: Decodable {
+    let labels: SKLabelConnection?
+}
+
+private struct SKLabelConnection: Decodable {
+    let edges: [SKLabelEdge]
+}
+
+private struct SKLabelEdge: Decodable {
+    let node: SKLabelNode
+}
+
+private struct SKLabelNode: Decodable {
+    let slug: String
+    let titles: [SKLocalizedTitle]?
 }

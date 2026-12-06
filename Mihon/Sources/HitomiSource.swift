@@ -29,29 +29,95 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
+        try await fetchFilteredManga(page: page, query: query, filter: CatalogFilter())
+    }
+
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.allSatisfy(\.isNumber), let gid = UInt32(trimmed) {
+        if trimmed.allSatisfy(\.isNumber), !trimmed.isEmpty, let gid = UInt32(trimmed) {
             if let manga = try? await fetchGalleryCard(id: gid) {
                 return MangaPage(mangas: [manga], hasNextPage: false)
             }
             return MangaPage(mangas: [], hasNextPage: false)
         }
 
-        // Поиск по тегу (например, "netorare", "yuri", "milf") или по названию в последних 120 русских галереях
-        let normalizedTag = trimmed.lowercased().replacingOccurrences(of: " ", with: "_")
-        if let tagPage = try? await fetchByNozomi(path: "tag/\(normalizedTag)-russian.nozomi", page: page),
-           !tagPage.mangas.isEmpty {
-            return tagPage
+        let langSuffix = hitomiLangSuffix(filter.language)
+
+        if let tagId = filter.selectedGenreIds.first {
+            let encodedTag = tagId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tagId
+            let path = "tag/\(encodedTag)-\(langSuffix).nozomi"
+            if let pageResult = try? await fetchByNozomi(path: path, page: page) {
+                if !trimmed.isEmpty {
+                    let filtered = pageResult.mangas.filter {
+                        $0.title.localizedCaseInsensitiveContains(trimmed)
+                    }
+                    return MangaPage(mangas: filtered, hasNextPage: pageResult.hasNextPage)
+                }
+                return pageResult
+            }
+            return MangaPage(mangas: [], hasNextPage: false)
         }
 
-        let ids = try await loadNozomiIds(path: "index-russian.nozomi")
-        let candidateIds = Array(ids.prefix(120))
-        let cards = await fetchCardsBatch(ids: candidateIds)
-        let filtered = cards.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmed) ||
-            $0.genres.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) })
+        if !trimmed.isEmpty {
+            let normalizedTag = trimmed.lowercased()
+            let encodedTag = normalizedTag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? normalizedTag
+            if let tagPage = try? await fetchByNozomi(path: "tag/\(encodedTag)-\(langSuffix).nozomi", page: page),
+               !tagPage.mangas.isEmpty {
+                return tagPage
+            }
+
+            let ids = try await loadNozomiIds(path: "index-\(langSuffix).nozomi")
+            let candidateIds = Array(ids.prefix(120))
+            let cards = await fetchCardsBatch(ids: candidateIds)
+            let filtered = cards.filter {
+                $0.title.localizedCaseInsensitiveContains(trimmed) ||
+                $0.genres.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) })
+            }
+            return MangaPage(mangas: filtered, hasNextPage: false)
         }
-        return MangaPage(mangas: filtered, hasNextPage: false)
+
+        let path: String
+        switch filter.sort {
+        case .popular, .rating:
+            path = "popular/week-\(langSuffix).nozomi"
+        case .latest:
+            path = "index-\(langSuffix).nozomi"
+        }
+        return try await fetchByNozomi(path: path, page: page)
+    }
+
+    func fetchAvailableGenres() async -> [CatalogGenre] {
+        [
+            CatalogGenre(id: "full color", name: "Полный цвет (Full Color)"),
+            CatalogGenre(id: "uncensored", name: "Без цензуры (Uncensored)"),
+            CatalogGenre(id: "female:sole female", name: "Соло Ж (Sole Female)"),
+            CatalogGenre(id: "male:sole male", name: "Соло М (Sole Male)"),
+            CatalogGenre(id: "female:milf", name: "МИЛФ (MILF)"),
+            CatalogGenre(id: "female:netorare", name: "НТР (Netorare)"),
+            CatalogGenre(id: "female:yuri", name: "Юри (Yuri)"),
+            CatalogGenre(id: "male:yaoi", name: "Яой (Yaoi)"),
+            CatalogGenre(id: "female:ahegao", name: "Ахегао (Ahegao)"),
+            CatalogGenre(id: "female:stockings", name: "Чулки (Stockings)"),
+            CatalogGenre(id: "female:schoolgirl uniform", name: "Школьная форма"),
+            CatalogGenre(id: "female:elf", name: "Эльфы (Elf)"),
+            CatalogGenre(id: "female:kemonomimi", name: "Звероушки (Kemonomimi)"),
+            CatalogGenre(id: "female:maid", name: "Горничные (Maid)"),
+            CatalogGenre(id: "female:lingerie", name: "Нижнее бельё (Lingerie)"),
+            CatalogGenre(id: "female:bondage", name: "Бондаж (Bondage)"),
+            CatalogGenre(id: "female:femdom", name: "Фемдом (Femdom)"),
+            CatalogGenre(id: "female:tentacles", name: "Тентакли (Tentacles)"),
+            CatalogGenre(id: "webtoon", name: "Вебтун (Webtoon)"),
+            CatalogGenre(id: "translated", name: "Перевод (Translated)")
+        ]
+    }
+
+    private func hitomiLangSuffix(_ language: CatalogFilter.LanguageFilter) -> String {
+        switch language {
+        case .russian: return "russian"
+        case .english: return "english"
+        case .japanese: return "japanese"
+        case .all: return "all"
+        }
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {

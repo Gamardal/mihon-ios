@@ -149,9 +149,18 @@ struct CatalogFilter: Sendable, Equatable {
         var id: String { rawValue }
     }
 
+    enum LanguageFilter: String, CaseIterable, Identifiable, Sendable {
+        case russian = "Русский"
+        case english = "English"
+        case japanese = "日本語"
+        case all = "Все языки"
+        var id: String { rawValue }
+    }
+
     var sort: SortOption = .popular
     var status: StatusFilter = .all
     var type: TypeFilter = .all
+    var language: LanguageFilter = .russian
     var include18Plus: Bool = true
     var selectedGenreIds: Set<String> = []
     var selectedTagIds: Set<String> = []
@@ -159,6 +168,7 @@ struct CatalogFilter: Sendable, Equatable {
     var isDefault: Bool {
         status == .all &&
         type == .all &&
+        language == .russian &&
         include18Plus &&
         sort == .popular &&
         selectedGenreIds.isEmpty &&

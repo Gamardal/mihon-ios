@@ -22,13 +22,38 @@ final class NHentaiSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
+        try await fetchFilteredManga(page: page, query: query, filter: CatalogFilter())
+    }
+
+    func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.allSatisfy(\.isNumber), !trimmed.isEmpty {
             let data = try await get(urlString: "\(baseURL)/api/gallery/\(trimmed)")
             let gallery = try JSONDecoder().decode(NHGallery.self, from: data)
             return MangaPage(mangas: [mapGallery(gallery)], hasNextPage: false)
         }
-        return try await fetchSearch(query: trimmed.isEmpty ? "russian" : trimmed, sort: "popular", page: page)
+
+        var parts: [String] = []
+        switch filter.language {
+        case .russian: parts.append("russian")
+        case .english: parts.append("english")
+        case .japanese: parts.append("japanese")
+        case .all: break
+        }
+        if !trimmed.isEmpty {
+            parts.append(trimmed)
+        }
+        let finalQuery = parts.joined(separator: " ")
+        let sort = (filter.sort == .latest) ? "date" : "popular"
+
+        if finalQuery.isEmpty {
+            let data = try await get(urlString: "\(baseURL)/api/galleries/all?page=\(page)")
+            let resp = try JSONDecoder().decode(NHSearchResponse.self, from: data)
+            let mangas = (resp.result ?? []).map(mapGallery)
+            let hasNext = page < (resp.numPages ?? 1)
+            return MangaPage(mangas: mangas, hasNextPage: hasNext)
+        }
+        return try await fetchSearch(query: finalQuery, sort: sort, page: page)
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
