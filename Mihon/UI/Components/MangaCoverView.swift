@@ -5,10 +5,13 @@ struct MangaCoverView: View {
     var unreadCount: Int = 0
     var showUnreadBadge: Bool = false
 
+    @State private var uiImage: UIImage?
+    @State private var didFail = false
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             GeometryReader { geo in
-                coverImage
+                coverContent
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
             }
@@ -30,34 +33,30 @@ struct MangaCoverView: View {
                     .padding(6)
             }
         }
+        .onAppear {
+            if uiImage == nil, let urlString, !urlString.isEmpty {
+                uiImage = ImageCache.shared.cachedImageSync(for: urlString)
+            }
+        }
+        .task(id: urlString) {
+            await loadCover()
+        }
     }
 
     @ViewBuilder
-    private var coverImage: some View {
-        if let urlString, !urlString.isEmpty, let url = URL(string: urlString) {
-            if url.isFileURL, let uiImage = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    case .failure:
-                        placeholder
-                    case .empty:
-                        ProgressView()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    @unknown default:
-                        placeholder
-                    }
-                }
-            }
-        } else {
+    private var coverContent: some View {
+        if let uiImage {
+            Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
+        } else if didFail || (urlString?.isEmpty ?? true) {
             placeholder
+        } else {
+            ZStack {
+                Color(.tertiarySystemFill)
+                ProgressView()
+                    .controlSize(.small)
+            }
         }
     }
 
@@ -67,6 +66,20 @@ struct MangaCoverView: View {
             Image(systemName: "book.closed")
                 .font(.title2)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private func loadCover() async {
+        guard let urlString, !urlString.isEmpty else { return }
+        if let cached = ImageCache.shared.cachedImageSync(for: urlString) {
+            uiImage = cached
+            return
+        }
+        didFail = false
+        if let loaded = await ImageCache.shared.loadImage(urlString: urlString, persistOnDisk: true) {
+            uiImage = loaded
+        } else {
+            didFail = true
         }
     }
 }

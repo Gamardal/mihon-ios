@@ -17,6 +17,7 @@ struct ReaderView: View {
     @State private var errorMessage: String?
     @State private var showHUD = true
     @State private var readingMode: ReadingMode = .rightToLeft
+    @State private var saveTask: Task<Void, Never>?
 
     init(manga: MangaRecord, chapters: [ChapterRecord], initialChapter: ChapterRecord) {
         self.manga = manga
@@ -140,7 +141,7 @@ struct ReaderView: View {
                             .onAppear {
                                 guard !isRestoringPosition else { return }
                                 currentPageIndex = page.index
-                                saveProgress()
+                                scheduleProgressSave()
                                 Task { await ImageCache.shared.prefetch(pages: pages, around: page.index) }
                             }
                     }
@@ -316,7 +317,17 @@ struct ReaderView: View {
         currentChapter = target
     }
 
+    private func scheduleProgressSave() {
+        saveTask?.cancel()
+        saveTask = Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            saveProgress()
+        }
+    }
+
     private func saveProgress() {
+        saveTask?.cancel()
         guard !pages.isEmpty, !isRestoringPosition else { return }
         database.updateReadingProgress(
             manga: manga,
@@ -386,7 +397,7 @@ struct ReaderPageImageView: View {
     }
 
     private func loadImage() async {
-        if let cached = await ImageCache.shared.cachedImage(for: page.imageUrl) {
+        if let cached = ImageCache.shared.cachedImageSync(for: page.imageUrl) {
             uiImage = cached
             return
         }
