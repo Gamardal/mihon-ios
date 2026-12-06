@@ -191,13 +191,13 @@ struct SourceCatalogView: View {
         .navigationTitle(source.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if source.id == "senkognito" {
+            if source.id == "senkognito" || source.id == "seimanga" || source.id == "selfmanga" {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showingWebLogin = true
                     } label: {
                         let hasToken = !(UserDefaults.standard.string(forKey: "senkognito_token") ?? "").isEmpty
-                        Image(systemName: hasToken ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                        Image(systemName: (source.id == "senkognito" && hasToken) ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
                     }
                 }
             }
@@ -211,11 +211,16 @@ struct SourceCatalogView: View {
             }
         }
         .sheet(isPresented: $showingWebLogin) {
+            let loginURL: URL = {
+                if source.id == "seimanga" { return URL(string: "https://1.seimanga.me/")! }
+                if source.id == "selfmanga" { return URL(string: "https://1.selfmanga.live/")! }
+                return URL(string: "https://ne.senkognito.com/")!
+            }()
             WebLoginView(
-                title: "Вход в Senkognito",
-                url: URL(string: "https://ne.senkognito.com/")!
+                title: "Вход в \(source.name)",
+                url: loginURL
             ) { token in
-                if let token, !token.isEmpty {
+                if source.id == "senkognito", let token, !token.isEmpty {
                     UserDefaults.standard.set(token, forKey: "senkognito_token")
                 }
                 Task { await reload() }

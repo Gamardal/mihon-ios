@@ -18,6 +18,16 @@ final class SourceManager: ObservableObject {
         ),
         HitomiSource(),
         NHentaiSource(),
+        GroupleWebSource(
+            id: "seimanga",
+            name: "SeiManga (18+ / WebView)",
+            baseURL: "https://1.seimanga.me"
+        ),
+        GroupleWebSource(
+            id: "selfmanga",
+            name: "SelfManga (WebView)",
+            baseURL: "https://1.selfmanga.live"
+        ),
         MangaBuffSource(),
         MangaDexSource(),
         LocalMangaSource()
