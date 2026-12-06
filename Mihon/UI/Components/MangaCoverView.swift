@@ -52,11 +52,7 @@ struct MangaCoverView: View {
         } else if didFail || (urlString?.isEmpty ?? true) {
             placeholder
         } else {
-            ZStack {
-                Color(.tertiarySystemFill)
-                ProgressView()
-                    .controlSize(.small)
-            }
+            Color(.tertiarySystemFill)
         }
     }
 
@@ -77,7 +73,9 @@ struct MangaCoverView: View {
         }
         didFail = false
         if let loaded = await ImageCache.shared.loadImage(urlString: urlString, persistOnDisk: true) {
-            uiImage = loaded
+            withAnimation(.easeIn(duration: 0.15)) {
+                uiImage = loaded
+            }
         } else {
             didFail = true
         }

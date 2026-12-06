@@ -348,6 +348,13 @@ final class DatabaseStore: ObservableObject {
         save()
     }
 
+    func markAllChapters(mangaUniqueKey: String, isRead: Bool) {
+        for idx in chapters.indices where chapters[idx].mangaUniqueKey == mangaUniqueKey {
+            chapters[idx].isRead = isRead
+        }
+        save()
+    }
+
     func updateReadingProgress(
         manga: MangaRecord,
         chapter: ChapterRecord,

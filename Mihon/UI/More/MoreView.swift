@@ -70,6 +70,12 @@ struct MoreView: View {
                         }
                     }
 
+                    Button("Очистить кэш обложек", role: .destructive) {
+                        Task {
+                            await ImageCache.shared.clearCoverCache()
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Путь для локальной манги")
                             .font(.subheadline)

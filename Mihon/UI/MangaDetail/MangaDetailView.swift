@@ -7,6 +7,7 @@ struct MangaDetailView: View {
     @ObservedObject private var downloadManager = DownloadManager.shared
 
     @State private var isLoading = false
+    @State private var isDescriptionExpanded = false
     @State private var errorMessage: String?
     @State private var activeChapterToRead: ChapterRecord?
 
@@ -48,7 +49,8 @@ struct MangaDetailView: View {
             }
 
             if !chapters.isEmpty {
-                Section("Главы (\(chapters.count))") {
+                let downloadedCount = downloadManager.downloadedCount(for: chapters)
+                Section(downloadedCount > 0 ? "Главы (\(chapters.count)) • Скачано: \(downloadedCount)" : "Главы (\(chapters.count))") {
                     ForEach(chapters) { chapter in
                         HStack(spacing: 10) {
                             Button {
@@ -90,9 +92,18 @@ struct MangaDetailView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                 }
-                            } else if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey) {
-                                Image(systemName: "checkmark.icloud.fill")
-                                    .foregroundStyle(.green)
+                            } else if downloadManager.isChapterDownloaded(chapterKey: chapter.uniqueKey), let manga {
+                                Button {
+                                    downloadManager.deleteDownloadedChapter(
+                                        mangaKey: manga.uniqueKey,
+                                        chapterKey: chapter.uniqueKey
+                                    )
+                                } label: {
+                                    Image(systemName: "checkmark.icloud.fill")
+                                        .foregroundStyle(.green)
+                                        .padding(6)
+                                }
+                                .buttonStyle(.borderless)
                             } else if let manga {
                                 Button {
                                     Task {
@@ -183,6 +194,34 @@ struct MangaDetailView: View {
                         } label: {
                             Label("Скачать следующие 5 глав", systemImage: "5.circle")
                         }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            downloadManager.deleteReadDownloadedChapters(mangaKey: manga.uniqueKey, chapters: chapters)
+                        } label: {
+                            Label("Удалить прочитанные загрузки", systemImage: "trash")
+                        }
+
+                        Button(role: .destructive) {
+                            downloadManager.deleteAllDownloadedChapters(mangaKey: manga.uniqueKey)
+                        } label: {
+                            Label("Удалить все загрузки этой манги", systemImage: "trash.fill")
+                        }
+
+                        Divider()
+
+                        Button {
+                            database.markAllChapters(mangaUniqueKey: uniqueKey, isRead: true)
+                        } label: {
+                            Label("Отметить все прочитанными", systemImage: "checkmark.circle")
+                        }
+
+                        Button {
+                            database.markAllChapters(mangaUniqueKey: uniqueKey, isRead: false)
+                        } label: {
+                            Label("Сбросить отметки прочитанного", systemImage: "circle")
+                        }
                     } label: {
                         Image(systemName: "icloud.and.arrow.down")
                     }
@@ -262,10 +301,25 @@ struct MangaDetailView: View {
 
                 let desc = manga?.mangaDescription ?? sManga.description ?? ""
                 if !desc.isEmpty {
-                    Text(desc)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(5)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(desc)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(isDescriptionExpanded ? nil : 4)
+                            .onTapGesture {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isDescriptionExpanded.toggle()
+                                }
+                            }
+
+                        Button(isDescriptionExpanded ? "Свернуть" : "Развернуть") {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isDescriptionExpanded.toggle()
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.borderless)
+                    }
                 }
 
                 let genres = manga?.genres ?? sManga.genres

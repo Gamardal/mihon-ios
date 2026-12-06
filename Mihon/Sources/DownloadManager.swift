@@ -215,6 +215,23 @@ final class DownloadManager: ObservableObject {
         downloadedChapterKeys.remove(chapterKey)
     }
 
+    func deleteReadDownloadedChapters(mangaKey: String, chapters: [ChapterRecord]) {
+        for ch in chapters where ch.isRead && isChapterDownloaded(chapterKey: ch.uniqueKey) {
+            deleteDownloadedChapter(mangaKey: mangaKey, chapterKey: ch.uniqueKey)
+        }
+    }
+
+    func deleteAllDownloadedChapters(mangaKey: String) {
+        let mFolder = safeName(mangaKey)
+        let mangaDir = downloadsRootURL.appendingPathComponent(mFolder, isDirectory: true)
+        try? fileManager.removeItem(at: mangaDir)
+        scanDownloadedChapters()
+    }
+
+    func downloadedCount(for chapters: [ChapterRecord]) -> Int {
+        chapters.filter { isChapterDownloaded(chapterKey: $0.uniqueKey) }.count
+    }
+
     func clearAllDownloads() {
         try? fileManager.removeItem(at: downloadsRootURL)
         downloadedChapterKeys.removeAll()

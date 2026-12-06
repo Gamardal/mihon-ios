@@ -5,16 +5,25 @@ import CryptoKit
 actor ImageCache {
     static let shared = ImageCache()
 
-    // Синхронный потокобезопасный доступ к NSCache без лишних await-прыжков в UI
     nonisolated let memoryCache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 120
-        c.totalCostLimit = 160 * 1024 * 1024 // ~160 MB
+        c.countLimit = 150
+        c.totalCostLimit = 180 * 1024 * 1024 // ~180 MB
         return c
     }()
 
     private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
     private let fileManager = FileManager.default
+    private let session: URLSession
+    private let sslDelegate = ImageCacheSSLDelegate()
+
+    private init() {
+        let config = URLSessionConfiguration.default
+        config.httpMaximumConnectionsPerHost = 12
+        config.timeoutIntervalForRequest = 15
+        config.urlCache = nil
+        self.session = URLSession(configuration: config, delegate: sslDelegate, delegateQueue: nil)
+    }
 
     private var coversDirURL: URL {
         let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -60,31 +69,42 @@ actor ImageCache {
                 return nil
             }
 
-            var request = URLRequest(url: url, timeoutInterval: 25)
-            if headers["User-Agent"] == nil {
-                request.setValue(
-                    "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15",
-                    forHTTPHeaderField: "User-Agent"
-                )
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.setValue(
+                headers["User-Agent"] ?? "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15",
+                forHTTPHeaderField: "User-Agent"
+            )
+            if let referer = headers["Referer"] ?? Self.inferredReferer(for: url) {
+                request.setValue(referer, forHTTPHeaderField: "Referer")
             }
             headers.forEach { key, value in
                 request.setValue(value, forHTTPHeaderField: key)
             }
 
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            for attempt in 0..<2 {
+                do {
+                    let (data, response) = try await self.session.data(for: request)
+                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        if attempt == 0 {
+                            try? await Task.sleep(nanoseconds: 250_000_000)
+                            continue
+                        }
+                        return nil
+                    }
+                    if let img = UIImage(data: data) {
+                        memoryCache.setObject(img, forKey: urlString as NSString, cost: data.count)
+                        if persistOnDisk {
+                            saveToDisk(data: data, urlString: urlString)
+                        }
+                        return img
+                    }
+                } catch {
+                    if attempt == 0 && !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        continue
+                    }
                     return nil
                 }
-                if let img = UIImage(data: data) {
-                    memoryCache.setObject(img, forKey: urlString as NSString, cost: data.count)
-                    if persistOnDisk {
-                        saveToDisk(data: data, urlString: urlString)
-                    }
-                    return img
-                }
-            } catch {
-                return nil
             }
             return nil
         }
@@ -110,7 +130,22 @@ actor ImageCache {
     }
 
     func clearCoverCache() {
+        memoryCache.removeAllObjects()
         try? fileManager.removeItem(at: coversDirURL)
+    }
+
+    private static func inferredReferer(for url: URL) -> String? {
+        let host = url.host?.lowercased() ?? ""
+        if host.contains("remanga") || host.contains("reimg") {
+            return "https://remanga.org/"
+        }
+        if host.contains("cdnlibs") || host.contains("imglib") || host.contains("mangalib") {
+            return "https://mangalib.me/"
+        }
+        if host.contains("mangabuff") {
+            return "https://mangabuff.ru/"
+        }
+        return nil
     }
 
     private func coverFileURL(for urlString: String) -> URL {
@@ -128,5 +163,22 @@ actor ImageCache {
     private func saveToDisk(data: Data, urlString: String) {
         let fileURL = coverFileURL(for: urlString)
         try? data.write(to: fileURL, options: .atomic)
+    }
+}
+
+private final class ImageCacheSSLDelegate: NSObject, URLSessionDelegate {
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust,
+           let host = Optional(challenge.protectionSpace.host.lowercased()),
+           (host.contains("remanga") || host.contains("reimg")) {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
     }
 }
