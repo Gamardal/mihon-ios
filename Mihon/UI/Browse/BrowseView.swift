@@ -104,6 +104,7 @@ struct SourceCatalogView: View {
     @State private var mode: BrowseMode = .popular
     @State private var filter = CatalogFilter()
     @State private var showingFilterSheet = false
+    @State private var showingWebLogin = false
     @State private var searchQuery = ""
     @State private var mangas: [SManga] = []
     @State private var currentPage = 1
@@ -190,12 +191,34 @@ struct SourceCatalogView: View {
         .navigationTitle(source.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if source.id == "senkognito" {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showingWebLogin = true
+                    } label: {
+                        let hasToken = !(UserDefaults.standard.string(forKey: "senkognito_token") ?? "").isEmpty
+                        Image(systemName: hasToken ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                    }
+                }
+            }
+
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     showingFilterSheet = true
                 } label: {
                     Image(systemName: filter.isDefault ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }
+            }
+        }
+        .sheet(isPresented: $showingWebLogin) {
+            WebLoginView(
+                title: "Вход в Senkognito",
+                url: URL(string: "https://ne.senkognito.com/")!
+            ) { token in
+                if let token, !token.isEmpty {
+                    UserDefaults.standard.set(token, forKey: "senkognito_token")
+                }
+                Task { await reload() }
             }
         }
         .sheet(isPresented: $showingFilterSheet) {

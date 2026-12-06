@@ -267,6 +267,14 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        if id == "senkognito" {
+            request.setValue("https://ne.senkognito.com", forHTTPHeaderField: "Origin")
+            request.setValue("https://ne.senkognito.com/", forHTTPHeaderField: "Referer")
+            if let token = UserDefaults.standard.string(forKey: "senkognito_token"), !token.isEmpty {
+                let clean = token.hasPrefix("Bearer ") ? token : "Bearer \(token)"
+                request.setValue(clean, forHTTPHeaderField: "Authorization")
+            }
+        }
 
         let payload: [String: Any] = [
             "query": query,
