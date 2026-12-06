@@ -9,6 +9,7 @@ final class SourceManager: ObservableObject {
     private let builtInSources: [any MangaSource] = [
         MangaLibSource(),
         ReMangaSource(),
+        DesuSource(),
         SenkuroSource(),
         SenkuroSource(
             id: "senkognito",
