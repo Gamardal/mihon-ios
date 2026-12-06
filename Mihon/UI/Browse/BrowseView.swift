@@ -219,9 +219,14 @@ struct SourceCatalogView: View {
             WebLoginView(
                 title: "Вход в \(source.name)",
                 url: loginURL
-            ) { token in
-                if source.id == "senkognito", let token, !token.isEmpty {
-                    UserDefaults.standard.set(token, forKey: "senkognito_token")
+            ) { token, cookieHeader in
+                if source.id == "senkognito" {
+                    if let token, !token.isEmpty {
+                        UserDefaults.standard.set(token, forKey: "senkognito_token")
+                    }
+                    if let cookieHeader, !cookieHeader.isEmpty {
+                        UserDefaults.standard.set(cookieHeader, forKey: "senkognito_cookie")
+                    }
                 }
                 Task { await reload() }
             }

@@ -181,24 +181,28 @@ final class GroupleWebSource: MangaSource, @unchecked Sendable {
         (function() {
             var items = [];
             var seen = {};
-            var tiles = document.querySelectorAll('.tile, .tiles .tile, .manga-card, .col-sm-6');
-            tiles.forEach(function(tile) {
-                var a = tile.querySelector('h3 a, .desc h3 a, a.non-hover, a[href^="/"]');
+            var candidates = document.querySelectorAll('.tile, .tiles .tile, .manga-card, .col-sm-6, .card, article');
+            if (candidates.length === 0) {
+                candidates = document.querySelectorAll('a[href^="/"]');
+            }
+            candidates.forEach(function(node) {
+                var a = node.tagName === 'A' ? node : node.querySelector('h3 a, .desc h3 a, a.non-hover, a[href^="/"]');
                 if (!a) return;
                 var href = a.getAttribute('href') || '';
-                if (!href || href === '/' || href.indexOf('/list') === 0 || href.indexOf('/user') === 0 || href.indexOf('/internal') === 0) return;
-                var slug = href.replace(/^\\//, '').split('?')[0];
+                if (!href || href === '/' || href.indexOf('/list') === 0 || href.indexOf('/user') === 0 || href.indexOf('/internal') === 0 || href.indexOf('/news') === 0 || href.indexOf('/search') === 0) return;
+                var slug = href.replace(/^\\//, '').split('?')[0].split('#')[0];
                 if (!slug || slug.indexOf('/') !== -1 || seen[slug]) return;
+                var img = node.querySelector('img') || a.querySelector('img');
+                if (!img && node.tagName === 'A') return;
                 seen[slug] = true;
-                var title = (a.getAttribute('title') || a.innerText || slug).trim();
-                var img = tile.querySelector('img');
+                var title = (a.getAttribute('title') || (img ? img.getAttribute('alt') : '') || a.innerText || slug).trim();
                 var thumb = img ? (img.getAttribute('data-original') || img.getAttribute('src') || '') : '';
                 items.push({ url: slug, title: title, thumb: thumb });
             });
             return JSON.stringify(items);
         })()
         """
-        let raw = try await GroupleWebRunner.shared.evaluate(urlString: urlString, waitSelector: ".tile, .tiles, h3", script: js)
+        let raw = try await GroupleWebRunner.shared.evaluate(urlString: urlString, waitSelector: ".tile, .tiles, h3, img", script: js)
         guard let data = raw.data(using: .utf8),
               let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             return MangaPage(mangas: [], hasNextPage: false)

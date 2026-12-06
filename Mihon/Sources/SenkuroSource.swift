@@ -274,6 +274,9 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
                 let clean = token.hasPrefix("Bearer ") ? token : "Bearer \(token)"
                 request.setValue(clean, forHTTPHeaderField: "Authorization")
             }
+            if let cookie = UserDefaults.standard.string(forKey: "senkognito_cookie"), !cookie.isEmpty {
+                request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            }
         }
 
         let payload: [String: Any] = [
