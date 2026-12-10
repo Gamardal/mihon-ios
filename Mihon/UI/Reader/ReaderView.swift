@@ -74,11 +74,6 @@ struct ReaderView: View {
                 }
             } else {
                 readerContent
-                    .onTapGesture {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showHUD.toggle()
-                        }
-                    }
             }
 
             if showHUD {
@@ -118,15 +113,19 @@ struct ReaderView: View {
     private func pagedReader(isRTL: Bool) -> some View {
         TabView(selection: $currentPageIndex) {
             ForEach(pages) { page in
-                ReaderPageImageView(page: page, isWebtoon: false)
-                    .tag(page.index)
-                    .environment(\.layoutDirection, .leftToRight)
+                ReaderPageImageView(
+                    page: page,
+                    isWebtoon: false,
+                    onSingleTap: toggleHUD
+                )
+                .tag(page.index)
+                .environment(\.layoutDirection, .leftToRight)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .environment(\.layoutDirection, isRTL ? .rightToLeft : .leftToRight)
         .onChange(of: currentPageIndex) { newIndex in
-            saveProgress()
+            scheduleProgressSave()
             Task { await ImageCache.shared.prefetch(pages: pages, around: newIndex) }
         }
     }
@@ -136,29 +135,43 @@ struct ReaderView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(pages) { page in
-                        ReaderPageImageView(page: page, isWebtoon: true)
-                            .id(page.index)
-                            .onAppear {
-                                guard !isRestoringPosition else { return }
-                                currentPageIndex = page.index
-                                scheduleProgressSave()
-                                Task { await ImageCache.shared.prefetch(pages: pages, around: page.index) }
-                            }
+                        ReaderPageImageView(
+                            page: page,
+                            isWebtoon: true,
+                            onSingleTap: toggleHUD
+                        )
+                        .id(page.index)
+                        .onAppear {
+                            guard !isRestoringPosition else { return }
+                            currentPageIndex = page.index
+                            scheduleProgressSave()
+                            Task { await ImageCache.shared.prefetch(pages: pages, around: page.index) }
+                        }
                     }
                 }
             }
             .onAppear {
                 restoreWebtoonScroll(using: proxy)
             }
-            .onChange(of: pages.count) { _ in
+            .onChange(of: currentChapter.uniqueKey) { _ in
                 restoreWebtoonScroll(using: proxy)
             }
         }
     }
 
+    private func toggleHUD() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showHUD.toggle()
+        }
+    }
+
     private func restoreWebtoonScroll(using proxy: ScrollViewProxy) {
         let target = currentPageIndex
-        guard target > 0, target < pages.count else { return }
+        guard target >= 0, target < pages.count else { return }
+        if target == 0 {
+            proxy.scrollTo(0, anchor: .top)
+            return
+        }
         isRestoringPosition = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             proxy.scrollTo(target, anchor: .top)
@@ -320,7 +333,7 @@ struct ReaderView: View {
     private func scheduleProgressSave() {
         saveTask?.cancel()
         saveTask = Task {
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(nanoseconds: 600_000_000)
             guard !Task.isCancelled else { return }
             saveProgress()
         }
@@ -341,31 +354,24 @@ struct ReaderView: View {
 struct ReaderPageImageView: View {
     let page: PageItem
     let isWebtoon: Bool
+    let onSingleTap: () -> Void
 
     @State private var uiImage: UIImage?
     @State private var failed = false
-    @State private var scale: CGFloat = 1.0
 
     var body: some View {
         Group {
             if let uiImage {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(isWebtoon ? 1.0 : scale)
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { value in
-                                guard !isWebtoon else { return }
-                                scale = min(max(1.0, value), 4.0)
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        guard !isWebtoon else { return }
-                        withAnimation {
-                            scale = scale > 1.0 ? 1.0 : 2.0
+                if isWebtoon {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFit()
+                        .onTapGesture {
+                            onSingleTap()
                         }
-                    }
+                } else {
+                    ZoomablePageView(image: uiImage, onSingleTap: onSingleTap)
+                }
             } else if failed {
                 VStack(spacing: 8) {
                     Image(systemName: "photo")
@@ -381,6 +387,9 @@ struct ReaderPageImageView: View {
                     .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, minHeight: 300)
+                .onTapGesture {
+                    onSingleTap()
+                }
             } else {
                 ZStack {
                     Color.black
@@ -389,6 +398,14 @@ struct ReaderPageImageView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .modifier(WebtoonPlaceholderAspectModifier(aspectRatio: isWebtoon ? page.aspectRatio : nil))
+                .onTapGesture {
+                    onSingleTap()
+                }
+            }
+        }
+        .onAppear {
+            if uiImage == nil {
+                uiImage = ImageCache.shared.cachedImageSync(for: page.imageUrl)
             }
         }
         .task(id: page.imageUrl) {
@@ -405,6 +422,95 @@ struct ReaderPageImageView: View {
             uiImage = loaded
         } else {
             failed = true
+        }
+    }
+}
+
+private struct ZoomablePageView: UIViewRepresentable {
+    let image: UIImage
+    let onSingleTap: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSingleTap: onSingleTap)
+    }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scrollView = UIScrollView()
+        scrollView.delegate = context.coordinator
+        scrollView.minimumZoomScale = 1.0
+        scrollView.maximumZoomScale = 4.0
+        scrollView.bouncesZoom = true
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.backgroundColor = .black
+
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleAspectFit
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(imageView)
+
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            imageView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            imageView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor)
+        ])
+
+        context.coordinator.imageView = imageView
+        context.coordinator.scrollView = scrollView
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(doubleTap)
+
+        let singleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingleTap))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+        scrollView.addGestureRecognizer(singleTap)
+
+        return scrollView
+    }
+
+    func updateUIView(_ scrollView: UIScrollView, context: Context) {
+        context.coordinator.onSingleTap = onSingleTap
+        if context.coordinator.imageView?.image !== image {
+            context.coordinator.imageView?.image = image
+            scrollView.setZoomScale(1.0, animated: false)
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        var onSingleTap: () -> Void
+        weak var imageView: UIImageView?
+        weak var scrollView: UIScrollView?
+
+        init(onSingleTap: @escaping () -> Void) {
+            self.onSingleTap = onSingleTap
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+            imageView
+        }
+
+        @objc func handleSingleTap() {
+            onSingleTap()
+        }
+
+        @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            guard let scrollView else { return }
+            if scrollView.zoomScale > 1.05 {
+                scrollView.setZoomScale(1.0, animated: true)
+            } else {
+                let point = gesture.location(in: imageView)
+                let size = scrollView.bounds.size
+                let targetScale: CGFloat = 2.2
+                let w = size.width / targetScale
+                let h = size.height / targetScale
+                let rect = CGRect(x: point.x - w / 2, y: point.y - h / 2, width: w, height: h)
+                scrollView.zoom(to: rect, animated: true)
+            }
         }
     }
 }

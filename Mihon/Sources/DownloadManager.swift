@@ -15,6 +15,8 @@ final class DownloadManager: ObservableObject {
     private let fileManager = FileManager.default
     private let session: URLSession
     private let sslDelegate = DownloadSSLDelegate()
+    private var cancelledMangaKeys: Set<String> = []
+
     private let allowedExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif"]
 
     private var downloadsRootURL: URL {
@@ -106,7 +108,7 @@ final class DownloadManager: ObservableObject {
             }
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
 
-            let markerFile = dir.appendingPathComponent(".chapter_key")
+            let markerFile = dir.appendingPathComponent("chapter_key.txt")
             try? key.data(using: .utf8)?.write(to: markerFile)
 
             let total = pages.count
@@ -204,7 +206,9 @@ final class DownloadManager: ObservableObject {
     }
 
     func downloadChapters(manga: MangaRecord, chapters: [ChapterRecord]) async {
+        cancelledMangaKeys.remove(manga.uniqueKey)
         for ch in chapters where !isChapterDownloaded(chapterKey: ch.uniqueKey) {
+            if cancelledMangaKeys.contains(manga.uniqueKey) { break }
             await downloadChapter(manga: manga, chapter: ch)
         }
     }
@@ -222,6 +226,7 @@ final class DownloadManager: ObservableObject {
     }
 
     func deleteAllDownloadedChapters(mangaKey: String) {
+        cancelledMangaKeys.insert(mangaKey)
         let mFolder = safeName(mangaKey)
         let mangaDir = downloadsRootURL.appendingPathComponent(mFolder, isDirectory: true)
         try? fileManager.removeItem(at: mangaDir)
@@ -261,18 +266,27 @@ final class DownloadManager: ObservableObject {
 
     private func scanDownloadedChapters() {
         var found = Set<String>()
+        // Не пропускаем скрытые файлы (.chapter_key), чтобы найти и ранее скачанные главы!
         guard let enumerator = fileManager.enumerator(
             at: downloadsRootURL,
             includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
+            options: []
         ) else {
             return
         }
 
-        for case let fileURL as URL in enumerator where fileURL.lastPathComponent == ".chapter_key" {
-            if let data = try? Data(contentsOf: fileURL),
-               let key = String(data: data, encoding: .utf8) {
-                found.insert(key)
+        for case let fileURL as URL in enumerator {
+            let name = fileURL.lastPathComponent
+            if name == ".chapter_key" || name == "chapter_key.txt" {
+                if let data = try? Data(contentsOf: fileURL),
+                   let key = String(data: data, encoding: .utf8) {
+                    let dir = fileURL.deletingLastPathComponent()
+                    let files = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+                    let hasImages = files.contains { allowedExtensions.contains($0.pathExtension.lowercased()) }
+                    if hasImages {
+                        found.insert(key)
+                    }
+                }
             }
         }
         downloadedChapterKeys = found

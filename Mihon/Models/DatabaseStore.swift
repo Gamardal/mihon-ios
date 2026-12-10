@@ -163,6 +163,7 @@ final class DatabaseStore: ObservableObject {
     @Published private(set) var plugins: [InstalledPluginRecord] = []
 
     private let fileURL: URL
+    private let saveQueue = DispatchQueue(label: "app.mihon.ios.db.save", qos: .utility)
 
     init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -445,8 +446,11 @@ final class DatabaseStore: ObservableObject {
             history: history,
             plugins: plugins
         )
-        if let data = try? JSONEncoder().encode(snapshot) {
-            try? data.write(to: fileURL, options: .atomic)
+        let targetURL = fileURL
+        saveQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: targetURL, options: .atomic)
+            }
         }
     }
 }
