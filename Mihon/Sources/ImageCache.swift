@@ -56,14 +56,18 @@ actor ImageCache {
             return await existingTask.value
         }
 
-        let task = Task<UIImage?, Never> {
+        let session = self.session
+        let cache = self.memoryCache
+        let diskURL = persistOnDisk ? self.coverFileURL(for: urlString) : nil
+
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
             let resolvedURL = URL(string: urlString)
                 ?? urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
             guard let url = resolvedURL else { return nil }
 
             if url.isFileURL {
                 if let img = UIImage(contentsOfFile: url.path) {
-                    memoryCache.setObject(img, forKey: urlString as NSString)
+                    cache.setObject(img, forKey: urlString as NSString)
                     return img
                 }
                 return nil
@@ -74,7 +78,7 @@ actor ImageCache {
                 headers["User-Agent"] ?? "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15",
                 forHTTPHeaderField: "User-Agent"
             )
-            if let referer = headers["Referer"] ?? Self.inferredReferer(for: url) {
+            if let referer = headers["Referer"] ?? ImageCache.inferredReferer(for: url) {
                 request.setValue(referer, forHTTPHeaderField: "Referer")
             }
             headers.forEach { key, value in
@@ -83,7 +87,7 @@ actor ImageCache {
 
             for attempt in 0..<2 {
                 do {
-                    let (data, response) = try await self.session.data(for: request)
+                    let (data, response) = try await session.data(for: request)
                     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                         if attempt == 0 {
                             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -92,9 +96,10 @@ actor ImageCache {
                         return nil
                     }
                     if let img = UIImage(data: data) {
-                        memoryCache.setObject(img, forKey: urlString as NSString, cost: data.count)
-                        if persistOnDisk {
-                            saveToDisk(data: data, urlString: urlString)
+                        let pixelCost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+                        cache.setObject(img, forKey: urlString as NSString, cost: max(data.count, pixelCost))
+                        if let diskURL {
+                            try? data.write(to: diskURL, options: .atomic)
                         }
                         return img
                     }

@@ -92,12 +92,19 @@ final class JSSourceRuntime: MangaSource, @unchecked Sendable {
             queue.async {
                 do {
                     let context = try self.createContext()
+                    var runtimeError: String?
+                    context.exceptionHandler = { _, exception in
+                        runtimeError = exception?.toString() ?? "Неизвестная ошибка JS"
+                    }
                     guard let fn = context.objectForKeyedSubscript(functionName),
                           !fn.isUndefined else {
                         throw SourceError.jsExecutionError("Функция \(functionName) не определена в плагине.")
                     }
                     guard let result = fn.call(withArguments: args) else {
-                        throw SourceError.jsExecutionError("Пустой результат от \(functionName).")
+                        throw SourceError.jsExecutionError(runtimeError ?? "Пустой результат от \(functionName).")
+                    }
+                    if let runtimeError {
+                        throw SourceError.jsExecutionError(runtimeError)
                     }
                     if let exception = context.exception {
                         throw SourceError.jsExecutionError(exception.toString() ?? "Неизвестная ошибка JS")
@@ -129,15 +136,24 @@ final class JSSourceRuntime: MangaSource, @unchecked Sendable {
                 request.setValue(value, forHTTPHeaderField: key)
             }
             let semaphore = DispatchSemaphore(value: 0)
+            let lock = NSLock()
             var responseString = ""
-            URLSession.shared.dataTask(with: request) { data, _, _ in
+            let task = URLSession.shared.dataTask(with: request) { data, _, _ in
                 if let data, let text = String(data: data, encoding: .utf8) {
+                    lock.lock()
                     responseString = text
+                    lock.unlock()
                 }
                 semaphore.signal()
-            }.resume()
-            _ = semaphore.wait(timeout: .now() + 22)
-            return responseString
+            }
+            task.resume()
+            if semaphore.wait(timeout: .now() + 22) == .timedOut {
+                task.cancel()
+            }
+            lock.lock()
+            let output = responseString
+            lock.unlock()
+            return output
         }
 
         let logBlock: @convention(block) (String) -> Void = { message in

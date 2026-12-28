@@ -66,12 +66,17 @@ struct MangaCoverView: View {
     }
 
     private func loadCover() async {
-        guard let urlString, !urlString.isEmpty else { return }
+        guard let urlString, !urlString.isEmpty else {
+            uiImage = nil
+            didFail = false
+            return
+        }
+        didFail = false
         if let cached = ImageCache.shared.cachedImageSync(for: urlString) {
             uiImage = cached
             return
         }
-        didFail = false
+        uiImage = nil
         if let loaded = await ImageCache.shared.loadImage(urlString: urlString, persistOnDisk: true) {
             withAnimation(.easeIn(duration: 0.15)) {
                 uiImage = loaded

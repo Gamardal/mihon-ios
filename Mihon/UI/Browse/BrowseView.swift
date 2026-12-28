@@ -111,6 +111,8 @@ struct SourceCatalogView: View {
     @State private var hasNextPage = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var isSyncingMode = false
+    @State private var fetchTask: Task<Void, Never>?
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -129,8 +131,9 @@ struct SourceCatalogView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
             .onChange(of: mode) { newMode in
+                guard !isSyncingMode else { return }
                 filter.sort = (newMode == .popular) ? .popular : .latest
-                Task { await reload() }
+                scheduleReload()
             }
 
             if !filter.isDefault || source.id == "hitomi" || source.id == "nhentai" {
@@ -225,24 +228,37 @@ struct SourceCatalogView: View {
             }
         }
         .sheet(isPresented: $showingFilterSheet) {
-            CatalogFilterSheet(source: source, filter: $filter) {
-                mode = (filter.sort == .latest) ? .latest : .popular
-                Task { await reload() }
+            CatalogFilterSheet(source: source, initialFilter: filter) { appliedFilter in
+                filter = appliedFilter
+                isSyncingMode = true
+                mode = (appliedFilter.sort == .latest) ? .latest : .popular
+                isSyncingMode = false
+                scheduleReload()
             }
         }
         .searchable(text: $searchQuery, prompt: "Поиск в \(source.name)")
         .onSubmit(of: .search) {
-            Task { await reload() }
+            scheduleReload()
         }
         .onChange(of: searchQuery) { newValue in
             if newValue.isEmpty {
-                Task { await reload() }
+                scheduleReload()
             }
         }
         .task {
             if mangas.isEmpty {
-                await reload()
+                scheduleReload()
             }
+        }
+        .onDisappear {
+            fetchTask?.cancel()
+        }
+    }
+
+    private func scheduleReload() {
+        fetchTask?.cancel()
+        fetchTask = Task {
+            await reload()
         }
     }
 
@@ -268,6 +284,7 @@ struct SourceCatalogView: View {
                 query: searchQuery,
                 filter: filter
             )
+            guard !Task.isCancelled else { return }
 
             if append {
                 mangas.append(contentsOf: result.mangas)
@@ -276,7 +293,10 @@ struct SourceCatalogView: View {
             }
             currentPage = page
             hasNextPage = result.hasNextPage
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -362,12 +382,18 @@ struct SourceCatalogView: View {
 struct CatalogFilterSheet: View {
     let source: any MangaSource
     @Environment(\.dismiss) private var dismiss
-    @Binding var filter: CatalogFilter
-    let onApply: () -> Void
+    let onApply: (CatalogFilter) -> Void
 
+    @State private var filter: CatalogFilter
     @State private var genres: [CatalogGenre] = []
     @State private var genreSearch = ""
     @State private var isLoadingGenres = false
+
+    init(source: any MangaSource, initialFilter: CatalogFilter, onApply: @escaping (CatalogFilter) -> Void) {
+        self.source = source
+        self._filter = State(initialValue: initialFilter)
+        self.onApply = onApply
+    }
 
     private var filteredGenres: [CatalogGenre] {
         let trimmed = genreSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -464,7 +490,7 @@ struct CatalogFilterSheet: View {
                         if !trimmedSearch.isEmpty && !genres.contains(where: { $0.id.lowercased() == trimmedSearch || $0.name.lowercased() == trimmedSearch }) {
                             Button {
                                 filter.selectedGenreIds.insert(trimmedSearch)
-                                onApply()
+                                onApply(filter)
                                 dismiss()
                             } label: {
                                 Label("Искать по тегу «\(trimmedSearch)»", systemImage: "tag.fill")
@@ -524,7 +550,7 @@ struct CatalogFilterSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Применить") {
-                        onApply()
+                        onApply(filter)
                         dismiss()
                     }
                 }
@@ -654,11 +680,18 @@ struct JSPluginURLImportView: View {
         defer { isLoading = false }
 
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                errorMessage = "Сервер вернул HTTP \(http.statusCode)."
+                return
+            }
             if let repoEntries = try? JSONDecoder().decode([JSRepoEntry].self, from: data) {
                 for entry in repoEntries {
                     guard let scriptURL = URL(string: entry.url) else { continue }
-                    let (scriptData, _) = try await URLSession.shared.data(from: scriptURL)
+                    let (scriptData, scriptResp) = try await URLSession.shared.data(from: scriptURL)
+                    if let http = scriptResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        continue
+                    }
                     guard let code = String(data: scriptData, encoding: .utf8) else { continue }
                     database.addPlugin(InstalledPluginRecord(
                         pluginId: entry.id,

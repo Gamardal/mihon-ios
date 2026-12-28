@@ -303,6 +303,7 @@ final class DatabaseStore: ObservableObject {
             existingByUrl[ch.url] = idx
         }
 
+        let hadExistingChapters = !existingByUrl.isEmpty
         let importedProgress = manga(for: mangaUniqueKey)?.importedChapterProgress
         var newlyAdded: [SChapter] = []
 
@@ -313,6 +314,9 @@ final class DatabaseStore: ObservableObject {
                 chapters[existingIdx].dateUpload = ch.dateUpload
                 chapters[existingIdx].scanlator = ch.scanlator
                 chapters[existingIdx].sourceOrder = order
+                if let importedProgress, ch.chapterNumber > 0 && ch.chapterNumber <= importedProgress {
+                    chapters[existingIdx].isRead = true
+                }
             } else {
                 var record = ChapterRecord(
                     mangaKey: mangaUniqueKey,
@@ -327,7 +331,8 @@ final class DatabaseStore: ObservableObject {
                     record.isRead = true
                 }
                 chapters.append(record)
-                if !existingByUrl.isEmpty {
+                existingByUrl[ch.url] = chapters.count - 1
+                if hadExistingChapters {
                     newlyAdded.append(ch)
                 }
             }

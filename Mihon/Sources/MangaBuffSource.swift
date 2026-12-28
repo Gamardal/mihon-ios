@@ -22,10 +22,16 @@ final class MangaBuffSource: MangaSource {
     }
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        var components = URLComponents(string: "\(baseURL)/search")
+        components?.queryItems = [
+            URLQueryItem(name: "type", value: "manga"),
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "page", value: "\(page)")
+        ]
+        guard let urlString = components?.url?.absoluteString else {
             throw SourceError.invalidURL
         }
-        return try await fetchCatalog(urlString: "\(baseURL)/search?type=manga&q=\(encoded)&page=\(page)")
+        return try await fetchCatalog(urlString: urlString)
     }
 
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {

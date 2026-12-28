@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import CryptoKit
 
 @MainActor
 final class DownloadManager: ObservableObject {
@@ -9,15 +10,16 @@ final class DownloadManager: ObservableObject {
     @Published private(set) var activeDownloads: Set<String> = []
     @Published private(set) var progressByChapter: [String: Double] = [:]
     @Published private(set) var downloadedChapterKeys: Set<String> = []
+    @Published private(set) var formattedTotalSize: String = "0 Б"
     @Published private(set) var statusText: String?
     @Published var lastError: String?
 
     private let fileManager = FileManager.default
-    private let session: URLSession
+    nonisolated private let session: URLSession
     private let sslDelegate = DownloadSSLDelegate()
     private var cancelledMangaKeys: Set<String> = []
 
-    private let allowedExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif"]
+    nonisolated private let allowedExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif"]
 
     private var downloadsRootURL: URL {
         let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -36,11 +38,19 @@ final class DownloadManager: ObservableObject {
     }
 
     func chapterDirectoryURL(mangaKey: String, chapterKey: String) -> URL {
-        let mFolder = safeName(mangaKey)
-        let cFolder = safeName(chapterKey)
-        return downloadsRootURL
-            .appendingPathComponent(mFolder, isDirectory: true)
-            .appendingPathComponent(cFolder, isDirectory: true)
+        let hashedDir = downloadsRootURL
+            .appendingPathComponent(hashedName(mangaKey), isDirectory: true)
+            .appendingPathComponent(hashedName(chapterKey), isDirectory: true)
+        if fileManager.fileExists(atPath: hashedDir.path) {
+            return hashedDir
+        }
+        let legacyDir = downloadsRootURL
+            .appendingPathComponent(legacySafeName(mangaKey), isDirectory: true)
+            .appendingPathComponent(legacySafeName(chapterKey), isDirectory: true)
+        if fileManager.fileExists(atPath: legacyDir.path) {
+            return legacyDir
+        }
+        return hashedDir
     }
 
     func isChapterDownloaded(chapterKey: String) -> Bool {
@@ -118,6 +128,10 @@ final class DownloadManager: ObservableObject {
             let batchSize = 4
             var offset = 0
             while offset < total {
+                if cancelledMangaKeys.contains(manga.uniqueKey) {
+                    try? fileManager.removeItem(at: dir)
+                    return
+                }
                 let end = min(offset + batchSize, total)
                 let slice = Array(pages[offset..<end])
 
@@ -154,11 +168,17 @@ final class DownloadManager: ObservableObject {
                 offset = end
             }
 
-            if savedCount > 0 {
+            if cancelledMangaKeys.contains(manga.uniqueKey) {
+                try? fileManager.removeItem(at: dir)
+                return
+            }
+
+            if savedCount == total {
                 downloadedChapterKeys.insert(key)
+                refreshTotalSize()
             } else {
                 try? fileManager.removeItem(at: dir)
-                lastError = "Не удалось скачать «\(chapter.name)»: \(firstPageError ?? "неизвестная ошибка")"
+                lastError = "Не удалось скачать «\(chapter.name)» (\(savedCount)/\(total) стр.): \(firstPageError ?? "неизвестная ошибка")"
             }
         } catch {
             lastError = "Ошибка скачивания «\(chapter.name)»: \(error.localizedDescription)"
@@ -167,7 +187,7 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    private func fetchPageData(page: PageItem) async throws -> (Data, String) {
+    nonisolated private func fetchPageData(page: PageItem) async throws -> (Data, String) {
         let resolvedURL = URL(string: page.imageUrl)
             ?? page.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:))
         guard let url = resolvedURL else {
@@ -227,10 +247,12 @@ final class DownloadManager: ObservableObject {
 
     func deleteAllDownloadedChapters(mangaKey: String) {
         cancelledMangaKeys.insert(mangaKey)
-        let mFolder = safeName(mangaKey)
-        let mangaDir = downloadsRootURL.appendingPathComponent(mFolder, isDirectory: true)
-        try? fileManager.removeItem(at: mangaDir)
+        let hashedDir = downloadsRootURL.appendingPathComponent(hashedName(mangaKey), isDirectory: true)
+        let legacyDir = downloadsRootURL.appendingPathComponent(legacySafeName(mangaKey), isDirectory: true)
+        try? fileManager.removeItem(at: hashedDir)
+        try? fileManager.removeItem(at: legacyDir)
         scanDownloadedChapters()
+        refreshTotalSize()
     }
 
     func downloadedCount(for chapters: [ChapterRecord]) -> Int {
@@ -242,26 +264,32 @@ final class DownloadManager: ObservableObject {
         try? fileManager.createDirectory(at: downloadsRootURL, withIntermediateDirectories: true)
         downloadedChapterKeys.removeAll()
         progressByChapter.removeAll()
+        formattedTotalSize = "0 Б"
         statusText = nil
         lastError = nil
     }
 
-    func totalDownloadedSizeString() -> String {
-        guard let enumerator = fileManager.enumerator(
-            at: downloadsRootURL,
-            includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return "0 Б"
-        }
-
-        var totalBytes: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                totalBytes += Int64(size)
+    func refreshTotalSize() {
+        let rootURL = downloadsRootURL
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            var totalBytes: Int64 = 0
+            if let enumerator = fm.enumerator(
+                at: rootURL,
+                includingPropertiesForKeys: [.fileSizeKey],
+                options: []
+            ) {
+                for case let fileURL as URL in enumerator {
+                    if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                        totalBytes += Int64(size)
+                    }
+                }
+            }
+            let formatted = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+            await MainActor.run {
+                self.formattedTotalSize = formatted
             }
         }
-        return ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
     }
 
     private func scanDownloadedChapters() {
@@ -292,7 +320,12 @@ final class DownloadManager: ObservableObject {
         downloadedChapterKeys = found
     }
 
-    private func safeName(_ raw: String) -> String {
+    private func hashedName(_ raw: String) -> String {
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func legacySafeName(_ raw: String) -> String {
         let data = Data(raw.utf8)
         return data.base64EncodedString()
             .replacingOccurrences(of: "/", with: "_")

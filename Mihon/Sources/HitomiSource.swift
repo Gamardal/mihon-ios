@@ -1,7 +1,7 @@
 import Foundation
 import JavaScriptCore
 
-final class HitomiSource: MangaSource, @unchecked Sendable {
+final class HitomiSource: MangaSource {
     let id = "hitomi"
     let name = "Hitomi.la (18+)"
     let lang = "ru"
@@ -11,12 +11,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     private let thumbBase = "https://tn.gold-usergeneratedcontent.net"
     private let pageSize = 20
     private let session: URLSession
-
-    private var cachedGGScript: String?
-    private var cachedGGTime: Date?
-    private var cachedIndexIds: [String: [UInt32]] = [:]
-    private var discoveredTags: Set<String> = []
-    private var cachedRemoteAllTags: [CatalogGenre]?
+    private let cache = HitomiCache()
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -199,7 +194,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
             CatalogGenre(id: "female:tall girl", name: "Высокие (Ж)")
         ]
 
-        if let cachedRemoteAllTags, !cachedRemoteAllTags.isEmpty {
+        if let cachedRemoteAllTags = await cache.getRemoteAllTags(), !cachedRemoteAllTags.isEmpty {
             return cachedRemoteAllTags
         }
 
@@ -207,12 +202,13 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
         if !remoteTags.isEmpty {
             let baseIds = Set(baseTags.map(\.id))
             let merged = baseTags + remoteTags.filter { !baseIds.contains($0.id) }
-            cachedRemoteAllTags = merged
+            await cache.setRemoteAllTags(merged)
             return merged
         }
 
         let knownIds = Set(baseTags.map(\.id))
-        let extra = discoveredTags
+        let discovered = await cache.getDiscoveredTags()
+        let extra = discovered
             .filter { !knownIds.contains($0) }
             .sorted()
             .map { tag -> CatalogGenre in
@@ -233,6 +229,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 4
         let fastSession = URLSession(configuration: config)
+        defer { fastSession.finishTasksAndInvalidate() }
 
         return await withTaskGroup(of: [CatalogGenre].self) { group in
             for letter in letters {
@@ -298,7 +295,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     func fetchMangaDetails(_ manga: SManga) async throws -> SManga {
         guard let gid = UInt32(manga.url) else { return manga }
         let info = try await fetchGalleryInfo(id: gid)
-        return mapGalleryToManga(info, id: gid)
+        return await mapGalleryToManga(info, id: gid)
     }
 
     func fetchChapterList(_ manga: SManga) async throws -> [SChapter] {
@@ -354,7 +351,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     }
 
     private func loadNozomiIds(path: String) async throws -> [UInt32] {
-        if let cached = cachedIndexIds[path], !cached.isEmpty {
+        if let cached = await cache.getIndexIds(for: path), !cached.isEmpty {
             return cached
         }
         let data = try await get(urlString: "\(ltnBase)/\(path)")
@@ -370,7 +367,7 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
             ids.append(b0 | b1 | b2 | b3)
             offset += 4
         }
-        cachedIndexIds[path] = ids
+        await cache.setIndexIds(ids, for: path)
         return ids
     }
 
@@ -394,15 +391,16 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
 
     private func fetchGalleryCard(id: UInt32) async throws -> SManga {
         let info = try await fetchGalleryInfo(id: id)
-        return mapGalleryToManga(info, id: id)
+        return await mapGalleryToManga(info, id: id)
     }
 
     private func fetchGalleryInfo(id: UInt32) async throws -> HitomiGalleryInfo {
         let data = try await get(urlString: "\(ltnBase)/galleries/\(id).js")
-        var text = String(data: data, encoding: .utf8) ?? ""
+        var text = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if let range = text.range(of: "var galleryinfo = ") {
             text.removeSubrange(text.startIndex..<range.upperBound)
         }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasSuffix(";") {
             text.removeLast()
         }
@@ -412,13 +410,11 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
         return try JSONDecoder().decode(HitomiGalleryInfo.self, from: jsonData)
     }
 
-    private func mapGalleryToManga(_ info: HitomiGalleryInfo, id: UInt32) -> SManga {
+    private func mapGalleryToManga(_ info: HitomiGalleryInfo, id: UInt32) async -> SManga {
         let title = info.title ?? info.japaneseTitle ?? "Gallery #\(id)"
         let artists = (info.artists ?? []).compactMap(\.artist).joined(separator: ", ")
         let tags = (info.tags ?? []).compactMap(\.tag)
-        for t in tags {
-            discoveredTags.insert(t)
-        }
+        await cache.insertDiscoveredTags(tags)
 
         var thumbUrl: String?
         if let hash = info.files?.first?.hash, hash.count >= 3 {
@@ -441,15 +437,14 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
     }
 
     private func loadGGScript() async throws -> String {
-        if let cachedGGScript, let cachedGGTime, Date().timeIntervalSince(cachedGGTime) < 600 {
-            return cachedGGScript
+        if let cached = await cache.getFreshGGScript() {
+            return cached
         }
         let data = try await get(urlString: "\(ltnBase)/gg.js")
         guard let script = String(data: data, encoding: .utf8), !script.isEmpty else {
             throw SourceError.decodingError("Не удалось загрузить gg.js Hitomi")
         }
-        cachedGGScript = script
-        cachedGGTime = Date()
+        await cache.setGGScript(script)
         return script
     }
 
@@ -464,6 +459,50 @@ final class HitomiSource: MangaSource, @unchecked Sendable {
             throw SourceError.decodingError("HTTP \(http.statusCode) от Hitomi.la")
         }
         return data
+    }
+}
+
+private actor HitomiCache {
+    private var ggScript: String?
+    private var ggTime: Date?
+    private var indexIds: [String: [UInt32]] = [:]
+    private var discoveredTags: Set<String> = []
+    private var remoteAllTags: [CatalogGenre]?
+
+    func getFreshGGScript() -> String? {
+        guard let ggScript, let ggTime, Date().timeIntervalSince(ggTime) < 600 else { return nil }
+        return ggScript
+    }
+
+    func setGGScript(_ script: String) {
+        ggScript = script
+        ggTime = Date()
+    }
+
+    func getIndexIds(for path: String) -> [UInt32]? {
+        indexIds[path]
+    }
+
+    func setIndexIds(_ ids: [UInt32], for path: String) {
+        indexIds[path] = ids
+    }
+
+    func insertDiscoveredTags(_ tags: [String]) {
+        for t in tags {
+            discoveredTags.insert(t)
+        }
+    }
+
+    func getDiscoveredTags() -> Set<String> {
+        discoveredTags
+    }
+
+    func getRemoteAllTags() -> [CatalogGenre]? {
+        remoteAllTags
+    }
+
+    func setRemoteAllTags(_ tags: [CatalogGenre]) {
+        remoteAllTags = tags
     }
 }
 

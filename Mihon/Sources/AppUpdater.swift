@@ -59,7 +59,11 @@ final class AppUpdater: ObservableObject {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
 
         do {
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                statusMessage = "Ошибка проверки обновлений (HTTP \(http.statusCode))"
+                return
+            }
             let dto = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
             let cleanTag = dto.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
             let ipaAsset = dto.assets.first(where: { $0.name.hasSuffix(".ipa") })?.browserDownloadUrl

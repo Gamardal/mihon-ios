@@ -82,7 +82,11 @@ struct LibraryView: View {
                     Menu {
                         Toggle("Только с непрочитанными", isOn: $onlyUnread)
                         Divider()
-                        Stepper("Колонок: \(appState.libraryColumnsCount)", value: $appState.libraryColumnsCount, in: 2...5)
+                        Picker("Колонок в сетке", selection: $appState.libraryColumnsCount) {
+                            ForEach(2...5, id: \.self) { count in
+                                Text("\(count) колонки").tag(count)
+                            }
+                        }
                         Divider()
                         Button {
                             showingMangaLibImport = true

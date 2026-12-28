@@ -12,6 +12,7 @@ struct ReaderView: View {
 
     @State private var pages: [PageItem] = []
     @State private var currentPageIndex: Int = 0
+    @State private var webtoonJumpTarget: Int? = nil
     @State private var isLoading = true
     @State private var isRestoringPosition = false
     @State private var errorMessage: String?
@@ -156,6 +157,15 @@ struct ReaderView: View {
             .onChange(of: currentChapter.uniqueKey) { _ in
                 restoreWebtoonScroll(using: proxy)
             }
+            .onChange(of: webtoonJumpTarget) { target in
+                guard let target, target >= 0, target < pages.count else { return }
+                isRestoringPosition = true
+                proxy.scrollTo(target, anchor: .top)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    isRestoringPosition = false
+                    webtoonJumpTarget = nil
+                }
+            }
         }
     }
 
@@ -208,7 +218,13 @@ struct ReaderView: View {
                 Spacer()
 
                 Menu {
-                    Picker("Режим чтения", selection: $readingMode) {
+                    Picker("Режим чтения", selection: Binding(
+                        get: { readingMode },
+                        set: { newMode in
+                            readingMode = newMode
+                            database.setPreferredReadingMode(uniqueKey: manga.uniqueKey, mode: newMode)
+                        }
+                    )) {
                         ForEach(ReadingMode.allCases) { mode in
                             Text(mode.title).tag(mode)
                         }
@@ -218,9 +234,6 @@ struct ReaderView: View {
                         .font(.headline)
                         .padding(10)
                         .background(.ultraThinMaterial, in: Circle())
-                }
-                .onChange(of: readingMode) { newMode in
-                    database.setPreferredReadingMode(uniqueKey: manga.uniqueKey, mode: newMode)
                 }
             }
             .padding()
@@ -249,7 +262,14 @@ struct ReaderView: View {
                             Slider(
                                 value: Binding(
                                     get: { Double(currentPageIndex) },
-                                    set: { currentPageIndex = Int($0.rounded()) }
+                                    set: { newValue in
+                                        let idx = Int(newValue.rounded())
+                                        currentPageIndex = idx
+                                        if readingMode == .webtoon {
+                                            webtoonJumpTarget = idx
+                                        }
+                                        scheduleProgressSave()
+                                    }
                                 ),
                                 in: 0...Double(pages.count - 1),
                                 step: 1
@@ -289,9 +309,11 @@ struct ReaderView: View {
             mangaKey: manga.uniqueKey,
             chapterKey: currentChapter.uniqueKey
         ) {
-            let latestSavedPage = database.chapters(for: manga.uniqueKey)
-                .first(where: { $0.uniqueKey == currentChapter.uniqueKey })?.lastPageRead ?? currentChapter.lastPageRead
-            let savedPage = currentChapter.isRead ? 0 : latestSavedPage
+            let dbChapter = database.chapters(for: manga.uniqueKey)
+                .first(where: { $0.uniqueKey == currentChapter.uniqueKey })
+            let isAlreadyRead = dbChapter?.isRead ?? currentChapter.isRead
+            let latestSavedPage = dbChapter?.lastPageRead ?? currentChapter.lastPageRead
+            let savedPage = isAlreadyRead ? 0 : latestSavedPage
             currentPageIndex = min(max(0, savedPage), max(0, localPages.count - 1))
             pages = localPages
             await ImageCache.shared.prefetch(pages: localPages, around: currentPageIndex)
@@ -313,9 +335,11 @@ struct ReaderView: View {
                 scanlator: currentChapter.scanlator
             )
             let fetched = try await source.fetchPageList(sChapter)
-            let latestSavedPage = database.chapters(for: manga.uniqueKey)
-                .first(where: { $0.uniqueKey == currentChapter.uniqueKey })?.lastPageRead ?? currentChapter.lastPageRead
-            let savedPage = currentChapter.isRead ? 0 : latestSavedPage
+            let dbChapter = database.chapters(for: manga.uniqueKey)
+                .first(where: { $0.uniqueKey == currentChapter.uniqueKey })
+            let isAlreadyRead = dbChapter?.isRead ?? currentChapter.isRead
+            let latestSavedPage = dbChapter?.lastPageRead ?? currentChapter.lastPageRead
+            let savedPage = isAlreadyRead ? 0 : latestSavedPage
             currentPageIndex = min(max(0, savedPage), max(0, fetched.count - 1))
             pages = fetched
             await ImageCache.shared.prefetch(pages: fetched, around: currentPageIndex)
@@ -414,10 +438,12 @@ struct ReaderPageImageView: View {
     }
 
     private func loadImage() async {
+        failed = false
         if let cached = ImageCache.shared.cachedImageSync(for: page.imageUrl) {
             uiImage = cached
             return
         }
+        uiImage = nil
         if let loaded = await ImageCache.shared.loadImage(urlString: page.imageUrl, headers: page.headers) {
             uiImage = loaded
         } else {

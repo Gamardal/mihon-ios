@@ -1,6 +1,6 @@
 import Foundation
 
-final class MangaLibSource: MangaSource, @unchecked Sendable {
+final class MangaLibSource: MangaSource {
     let id = "mangalib"
     let name = "MangaLib"
     let lang = "ru"
@@ -9,8 +9,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     private let apiBase = "https://api.cdnlibs.org/api"
     private let siteBase = "https://mangalib.me"
     private let session: URLSession
-    private var cachedImageServer: String?
-    private var cachedGenres: [CatalogGenre]?
+    private let cache = MangaLibCache()
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -25,61 +24,74 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        var components = URLComponents(string: "\(apiBase)/manga")
+        components?.queryItems = [
+            URLQueryItem(name: "site_id[]", value: "1"),
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "page", value: "\(page)")
+        ]
+        guard let urlString = components?.url?.absoluteString else {
             throw SourceError.invalidURL
         }
-        return try await fetchCatalog(urlString: "\(apiBase)/manga?site_id[]=1&q=\(encoded)&page=\(page)")
+        return try await fetchCatalog(urlString: urlString)
     }
 
     func fetchFilteredManga(page: Int, query: String, filter: CatalogFilter) async throws -> MangaPage {
-        var params: [String] = ["site_id[]=1", "page=\(page)"]
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "site_id[]", value: "1"),
+            URLQueryItem(name: "page", value: "\(page)")
+        ]
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty,
-           let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            params.append("q=\(encoded)")
+        if !trimmed.isEmpty {
+            queryItems.append(URLQueryItem(name: "q", value: trimmed))
         }
 
         switch filter.sort {
         case .popular:
             break
         case .latest:
-            params.append("sort_by=last_chapter_at")
+            queryItems.append(URLQueryItem(name: "sort_by", value: "last_chapter_at"))
         case .rating:
-            params.append("sort_by=rate_avg")
+            queryItems.append(URLQueryItem(name: "sort_by", value: "rate_avg"))
         }
 
         switch filter.status {
         case .all: break
-        case .ongoing: params.append("status[]=1")
-        case .completed: params.append("status[]=2")
-        case .hiatus: params.append("status[]=3")
+        case .ongoing: queryItems.append(URLQueryItem(name: "status[]", value: "1"))
+        case .completed: queryItems.append(URLQueryItem(name: "status[]", value: "2"))
+        case .hiatus: queryItems.append(URLQueryItem(name: "status[]", value: "3"))
         }
 
         switch filter.type {
         case .all: break
-        case .manga: params.append("types[]=1")
-        case .manhwa: params.append("types[]=5")
-        case .manhua: params.append("types[]=6")
+        case .manga: queryItems.append(URLQueryItem(name: "types[]", value: "1"))
+        case .manhwa: queryItems.append(URLQueryItem(name: "types[]", value: "5"))
+        case .manhua: queryItems.append(URLQueryItem(name: "types[]", value: "6"))
         }
 
         if !filter.include18Plus {
-            params.append("caution[]=1")
-            params.append("caution[]=2")
+            queryItems.append(URLQueryItem(name: "caution[]", value: "1"))
+            queryItems.append(URLQueryItem(name: "caution[]", value: "2"))
         }
 
         for gid in filter.selectedGenreIds.sorted() {
-            params.append("genres[]=\(gid)")
+            queryItems.append(URLQueryItem(name: "genres[]", value: gid))
         }
         for tid in filter.selectedTagIds.sorted() {
-            params.append("tags[]=\(tid)")
+            queryItems.append(URLQueryItem(name: "tags[]", value: tid))
         }
 
-        return try await fetchCatalog(urlString: "\(apiBase)/manga?\(params.joined(separator: "&"))")
+        var components = URLComponents(string: "\(apiBase)/manga")
+        components?.queryItems = queryItems
+        guard let urlString = components?.url?.absoluteString else {
+            throw SourceError.invalidURL
+        }
+        return try await fetchCatalog(urlString: urlString)
     }
 
     func fetchAvailableGenres() async -> [CatalogGenre] {
-        if let cachedGenres { return cachedGenres }
+        if let cachedGenres = await cache.getGenres() { return cachedGenres }
         guard let data = try? await get(urlString: "\(apiBase)/constants?fields[]=genres&fields[]=tags"),
               let parsed = try? JSONDecoder().decode(MLGenreConstantsResponse.self, from: data) else {
             return []
@@ -94,7 +106,7 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
             .map { CatalogGenre(id: "\($0.id)", name: $0.name, isTag: true) }
 
         let combined = genres + tags
-        cachedGenres = combined
+        await cache.setGenres(combined)
         return combined
     }
 
@@ -289,13 +301,13 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     }
 
     private func resolveImageServer() async throws -> String {
-        if let cachedImageServer { return cachedImageServer }
+        if let cached = await cache.getImageServer() { return cached }
 
         if let data = try? await get(urlString: "\(apiBase)/constants?fields[]=imageServers"),
            let parsed = try? JSONDecoder().decode(MLConstantsResponse.self, from: data),
            let server = parsed.data.imageServers?.first(where: { $0.siteIds?.contains(1) == true })?.url {
             let trimmed = server.hasSuffix("/") ? String(server.dropLast()) : server
-            cachedImageServer = trimmed
+            await cache.setImageServer(trimmed)
             return trimmed
         }
 
@@ -361,7 +373,17 @@ final class MangaLibSource: MangaSource, @unchecked Sendable {
     }
 }
 
-// MARK: - MangaLib DTOs
+// MARK: - MangaLib Cache & DTOs
+
+private actor MangaLibCache {
+    private var imageServer: String?
+    private var genres: [CatalogGenre]?
+
+    func getImageServer() -> String? { imageServer }
+    func setImageServer(_ value: String) { imageServer = value }
+    func getGenres() -> [CatalogGenre]? { genres }
+    func setGenres(_ value: [CatalogGenre]) { genres = value }
+}
 
 private struct FlexibleString: Decodable {
     let value: String

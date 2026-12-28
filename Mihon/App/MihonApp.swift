@@ -3,13 +3,37 @@ import BackgroundTasks
 
 @main
 struct MihonApp: App {
-    @StateObject private var appState = AppState()
-    @StateObject private var database = DatabaseStore()
+    @StateObject private var appState: AppState
+    @StateObject private var database: DatabaseStore
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var didRegisterBGTask = false
+    private static let refreshTaskId = "app.mihon.ios.refresh"
+    private static var isBGTaskRegistered = false
 
-    private let refreshTaskId = "app.mihon.ios.refresh"
+    init() {
+        let state = AppState()
+        let db = DatabaseStore()
+        _appState = StateObject(wrappedValue: state)
+        _database = StateObject(wrappedValue: db)
+
+        if !Self.isBGTaskRegistered {
+            Self.isBGTaskRegistered = true
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTaskId, using: nil) { task in
+                guard let refreshTask = task as? BGAppRefreshTask else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                let workTask = Task { @MainActor in
+                    Self.scheduleBackgroundRefresh(enabled: state.notificationsEnabled)
+                    await Self.performLibraryUpdateCheck(appState: state, database: db)
+                    refreshTask.setTaskCompleted(success: !Task.isCancelled)
+                }
+                refreshTask.expirationHandler = {
+                    workTask.cancel()
+                }
+            }
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -17,31 +41,30 @@ struct MihonApp: App {
                 .environmentObject(appState)
                 .environmentObject(database)
                 .preferredColorScheme(appState.preferredColorScheme)
-                .onAppear {
-                    if !didRegisterBGTask {
-                        didRegisterBGTask = true
-                        registerBackgroundRefresh()
-                    }
-                }
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
-                Task { await checkUpdatesIfNeeded() }
+                Task {
+                    await Self.performLibraryUpdateCheck(appState: appState, database: database)
+                }
             } else if newPhase == .background {
-                scheduleBackgroundRefresh()
+                Self.scheduleBackgroundRefresh(enabled: appState.notificationsEnabled)
             }
         }
     }
 
-    private func checkUpdatesIfNeeded() async {
+    @MainActor
+    private static func performLibraryUpdateCheck(appState: AppState, database: DatabaseStore) async {
         guard appState.notificationsEnabled, !database.libraryMangas.isEmpty else { return }
         let now = Date().timeIntervalSince1970
         guard now - appState.lastAutoRefreshTimestamp > 1800 else { return }
         appState.lastAutoRefreshTimestamp = now
 
         for manga in database.libraryMangas.prefix(30) {
+            if Task.isCancelled { break }
             guard let source = SourceManager.shared.source(for: manga.sourceId) else { continue }
             guard let fetched = try? await source.fetchChapterList(manga.toSManga()) else { continue }
+            if Task.isCancelled { break }
             let newlyAdded = database.upsertChapters(mangaUniqueKey: manga.uniqueKey, fetched: fetched)
             if !newlyAdded.isEmpty {
                 NotificationManager.shared.notifyNewChapters(mangaTitle: manga.title, chapters: newlyAdded)
@@ -49,25 +72,8 @@ struct MihonApp: App {
         }
     }
 
-    private func registerBackgroundRefresh() {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshTaskId, using: nil) { task in
-            guard let refreshTask = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            scheduleBackgroundRefresh()
-            let workTask = Task { @MainActor in
-                await checkUpdatesIfNeeded()
-                refreshTask.setTaskCompleted(success: true)
-            }
-            refreshTask.expirationHandler = {
-                workTask.cancel()
-            }
-        }
-    }
-
-    private func scheduleBackgroundRefresh() {
-        guard appState.notificationsEnabled else { return }
+    private static func scheduleBackgroundRefresh(enabled: Bool) {
+        guard enabled else { return }
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskId)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
         try? BGTaskScheduler.shared.submit(request)

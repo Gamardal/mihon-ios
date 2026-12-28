@@ -10,6 +10,9 @@ struct MangaDetailView: View {
     @State private var isDescriptionExpanded = false
     @State private var errorMessage: String?
     @State private var activeChapterToRead: ChapterRecord?
+    @State private var alternativeMatches: [(sourceName: String, manga: SManga)] = []
+    @State private var isSearchingAlternatives = false
+    @State private var didSearchAlternatives = false
 
     private var uniqueKey: String { sManga.id }
     private var manga: MangaRecord? { database.manga(for: uniqueKey) }
@@ -22,9 +25,57 @@ struct MangaDetailView: View {
 
             if let errorMessage {
                 Section {
-                    Text(errorMessage)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                        Button {
+                            Task { await searchInOtherSources() }
+                        } label: {
+                            Label("Найти в других источниках", systemImage: "magnifyingglass")
+                                .font(.footnote.weight(.medium))
+                        }
+                        .disabled(isSearchingAlternatives)
+                    }
+                }
+            }
+
+            if isSearchingAlternatives {
+                Section("Поиск в других источниках") {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Тайтл недоступен или нет глав — ищем на других сайтах…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if !alternativeMatches.isEmpty {
+                Section("Доступно в других источниках (\(alternativeMatches.count))") {
+                    ForEach(alternativeMatches, id: \.manga.id) { item in
+                        NavigationLink {
+                            MangaDetailView(sManga: item.manga)
+                        } label: {
+                            HStack(spacing: 12) {
+                                MangaCoverView(urlString: item.manga.thumbnailUrl)
+                                    .frame(width: 44)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.manga.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(2)
+                                    Text(item.sourceName)
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if didSearchAlternatives && chapters.isEmpty {
+                Section("Другие источники") {
+                    Text("На других источниках совпадений не найдено.")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -222,6 +273,14 @@ struct MangaDetailView: View {
                         } label: {
                             Label("Сбросить отметки прочитанного", systemImage: "circle")
                         }
+
+                        Divider()
+
+                        Button {
+                            Task { await searchInOtherSources() }
+                        } label: {
+                            Label("Найти в других источниках", systemImage: "globe.badge.chevron.backward")
+                        }
                     } label: {
                         Image(systemName: "icloud.and.arrow.down")
                     }
@@ -262,7 +321,9 @@ struct MangaDetailView: View {
         }
         .task {
             let record = database.getOrCreateManga(from: sManga)
-            if database.chapters(for: record.uniqueKey).isEmpty {
+            let existingChapters = database.chapters(for: record.uniqueKey)
+            let missingDetails = (record.mangaDescription?.isEmpty ?? true) && record.genres.isEmpty
+            if existingChapters.isEmpty || missingDetails {
                 await refreshFromSource()
             }
         }
@@ -404,7 +465,11 @@ struct MangaDetailView: View {
     // MARK: - Data Logic
 
     private func refreshFromSource() async {
-        guard let source = SourceManager.shared.source(for: sManga.sourceId) else { return }
+        guard let source = SourceManager.shared.source(for: sManga.sourceId) else {
+            errorMessage = "Источник «\(sManga.sourceId)» не найден."
+            await searchInOtherSources()
+            return
+        }
 
         isLoading = true
         errorMessage = nil
@@ -416,9 +481,55 @@ struct MangaDetailView: View {
 
             let fetchedChapters = try await source.fetchChapterList(sManga)
             database.upsertChapters(mangaUniqueKey: uniqueKey, fetched: fetchedChapters)
+
+            if fetchedChapters.isEmpty && !didSearchAlternatives {
+                await searchInOtherSources()
+            }
         } catch {
             errorMessage = error.localizedDescription
+            if !didSearchAlternatives {
+                await searchInOtherSources()
+            }
         }
+    }
+
+    private func searchInOtherSources() async {
+        guard !isSearchingAlternatives else { return }
+        let query = (manga?.title ?? sManga.title)
+            .replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+
+        isSearchingAlternatives = true
+        didSearchAlternatives = true
+        defer { isSearchingAlternatives = false }
+
+        let isAdultSource = (sManga.sourceId == "hitomi" || sManga.sourceId == "nhentai")
+        let candidateSources = SourceManager.shared.sources.filter { src in
+            if src.id == sManga.sourceId || src.id == "local" { return false }
+            if !isAdultSource && (src.id == "hitomi" || src.id == "nhentai") { return false }
+            return true
+        }
+
+        let found: [(sourceName: String, manga: SManga)] = await withTaskGroup(
+            of: [(sourceName: String, manga: SManga)].self
+        ) { group in
+            for src in candidateSources {
+                group.addTask {
+                    guard let page = try? await src.fetchSearchManga(page: 1, query: query) else {
+                        return []
+                    }
+                    return page.mangas.prefix(2).map { (sourceName: src.name, manga: $0) }
+                }
+            }
+            var collected: [(sourceName: String, manga: SManga)] = []
+            for await batch in group {
+                collected.append(contentsOf: batch)
+            }
+            return collected
+        }
+
+        alternativeMatches = found
     }
 
     private func openNextUnreadChapter() {

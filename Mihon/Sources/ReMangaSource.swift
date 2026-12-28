@@ -28,10 +28,15 @@ final class ReMangaSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchSearchManga(page: Int, query: String) async throws -> MangaPage {
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        var components = URLComponents(string: "\(apiBase)/search/")
+        components?.queryItems = [
+            URLQueryItem(name: "query", value: query),
+            URLQueryItem(name: "page", value: "\(page)"),
+            URLQueryItem(name: "count", value: "20")
+        ]
+        guard let urlString = components?.url?.absoluteString else {
             throw SourceError.invalidURL
         }
-        let urlString = "\(apiBase)/search/?query=\(encoded)&page=\(page)&count=20"
         return try await fetchCatalog(urlString: urlString)
     }
 

@@ -62,7 +62,7 @@ struct MoreView: View {
 
                 Section("Офлайн-загрузки и файлы") {
                     LabeledContent("Скачано глав", value: "\(downloadManager.downloadedChapterKeys.count)")
-                    LabeledContent("Занято места", value: downloadManager.totalDownloadedSizeString())
+                    LabeledContent("Занято места", value: downloadManager.formattedTotalSize)
 
                     Button("Удалить все скачанные главы", role: .destructive) {
                         downloadManager.clearAllDownloads()
@@ -153,6 +153,9 @@ struct MoreView: View {
                 }
             }
             .navigationTitle("Ещё")
+            .task {
+                downloadManager.refreshTotalSize()
+            }
         }
     }
 }

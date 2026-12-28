@@ -1,6 +1,6 @@
 import Foundation
 
-final class SenkuroSource: MangaSource, @unchecked Sendable {
+final class SenkuroSource: MangaSource {
     let id: String
     let name: String
     let lang = "ru"
@@ -8,8 +8,7 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
 
     private let endpoint: URL
     private let session: URLSession
-    private var endCursors: [Int: String] = [:]
-    private var cachedGenres: [CatalogGenre]?
+    private let cache = SenkuroCache()
 
     init(
         id: String = "senkuro",
@@ -44,7 +43,7 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
     }
 
     func fetchAvailableGenres() async -> [CatalogGenre] {
-        if let cachedGenres { return cachedGenres }
+        if let cached = await cache.getGenres() { return cached }
         let query = """
         {
           labels(first: 100) {
@@ -66,7 +65,7 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
             return CatalogGenre(id: edge.node.slug, name: name)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        cachedGenres = result
+        await cache.setGenres(result)
         return result
     }
 
@@ -223,8 +222,9 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
           }
         }
         """
+        let queryKey = "\(search?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")::\(labels.sorted().joined(separator: ","))"
         var vars: [String: Any] = ["first": 20]
-        if page > 1, let cursor = endCursors[page - 1] {
+        if page > 1, let cursor = await cache.getCursor(queryKey: queryKey, page: page - 1) {
             vars["after"] = cursor
         }
         if let search, !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -241,7 +241,7 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
         }
 
         if let endCursor = conn.pageInfo.endCursor {
-            endCursors[page] = endCursor
+            await cache.setCursor(endCursor, queryKey: queryKey, page: page)
         }
 
         let mangas = conn.edges.map { edge -> SManga in
@@ -300,7 +300,23 @@ final class SenkuroSource: MangaSource, @unchecked Sendable {
     }
 }
 
-// MARK: - Senkuro DTOs
+// MARK: - Senkuro Cache & DTOs
+
+private actor SenkuroCache {
+    private var cursors: [String: String] = [:]
+    private var genres: [CatalogGenre]?
+
+    func getCursor(queryKey: String, page: Int) -> String? {
+        cursors["\(queryKey)#\(page)"]
+    }
+
+    func setCursor(_ cursor: String, queryKey: String, page: Int) {
+        cursors["\(queryKey)#\(page)"] = cursor
+    }
+
+    func getGenres() -> [CatalogGenre]? { genres }
+    func setGenres(_ value: [CatalogGenre]) { genres = value }
+}
 
 private struct SKLocalizedTitle: Decodable {
     let lang: String

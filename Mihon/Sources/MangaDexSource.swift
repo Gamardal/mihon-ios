@@ -52,7 +52,7 @@ final class MangaDexSource: MangaSource {
         ]
         guard let url = components.url else { throw SourceError.invalidURL }
 
-        let (data, _) = try await session.data(from: url)
+        let data = try await fetchData(from: url)
         let response = try JSONDecoder().decode(MDEntityResponse<MDMangaData>.self, from: data)
         return mapManga(response.data)
     }
@@ -80,7 +80,7 @@ final class MangaDexSource: MangaSource {
             ]
             guard let url = components.url else { throw SourceError.invalidURL }
 
-            let (data, _) = try await session.data(from: url)
+            let data = try await fetchData(from: url)
             let response = try JSONDecoder().decode(MDListResponse<MDChapterData>.self, from: data)
 
             let mapped = response.data.map { item -> SChapter in
@@ -118,7 +118,7 @@ final class MangaDexSource: MangaSource {
         guard let url = URL(string: "\(baseURL)/at-home/server/\(chapter.url)") else {
             throw SourceError.invalidURL
         }
-        let (data, _) = try await session.data(from: url)
+        let data = try await fetchData(from: url)
         let response = try JSONDecoder().decode(MDAtHomeResponse.self, from: data)
         let hash = response.chapter.hash
         let host = response.baseUrl
@@ -169,11 +169,19 @@ final class MangaDexSource: MangaSource {
         components.queryItems = items
 
         guard let url = components.url else { throw SourceError.invalidURL }
-        let (data, _) = try await session.data(from: url)
+        let data = try await fetchData(from: url)
         let response = try JSONDecoder().decode(MDListResponse<MDMangaData>.self, from: data)
         let mangas = response.data.map(mapManga)
         let hasNext = offset + response.data.count < response.total
         return MangaPage(mangas: mangas, hasNextPage: hasNext)
+    }
+
+    private func fetchData(from url: URL) async throws -> Data {
+        let (data, response) = try await session.data(from: url)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw SourceError.decodingError("HTTP \(http.statusCode) от MangaDex")
+        }
+        return data
     }
 
     func fetchAvailableGenres() async -> [CatalogGenre] {

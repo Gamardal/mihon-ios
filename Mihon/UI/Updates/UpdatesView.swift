@@ -85,6 +85,7 @@ struct UpdatesView: View {
     }
 
     private func refreshAllLibrary() async {
+        guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
